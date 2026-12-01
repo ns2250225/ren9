@@ -10,10 +10,9 @@ from typing import Callable
 
 from ren9.common import data_dir, now_iso, settings
 
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-)
+# 体彩 WAF 会拦截"像浏览器"的 UA：Chrome UA 不带 Referer 时返回 567（WAF 拦截页），
+# python-requests 默认 UA 也在拦截名单；curl 风格 UA 实测稳定放行（2026-12-01 实测）。
+USER_AGENT = "curl/8.9.1"
 
 
 class ProviderError(Exception):
