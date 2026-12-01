@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 NAME = "ren9-analyst"
 SKIP_DIRS = {"data", "dist", ".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".idea", ".vscode", ".claude"}
-SKIP_FILES = {"prd.md", ".gitignore"}
+SKIP_FILES = {"prd.md", ".gitignore", "package.py"}      # 打包脚本自身不属于 Skill 运行内容
 SKIP_SUFFIX = {".pyc", ".pyo", ".zip", ".sqlite", ".db",
                ".backup", ".bak", ".orig", ".rej", ".tmp", ".swp", ".log"}      # 备份 / 临时文件
 # 缺了就跑不起来的核心文件：入口、配置、模板，以及流水线各阶段的模块
@@ -29,15 +29,22 @@ REQUIRED = (
     "SKILL.md", "README.md", "LICENSE", "requirements.txt", "install.py", "mcp_server.py",
     "config/settings.yaml", "config/model_weights.yaml", "config/data_sources.yaml", "config/team_aliases.yaml",
     "templates/daily_report.md", "templates/match_report.md",
-    "ren9/common.py", "ren9/store.py", "ren9/teams.py", "ren9/history.py",
+    "ren9/__init__.py", "ren9/common.py", "ren9/store.py", "ren9/teams.py", "ren9/history.py",
     "ren9/pipeline.py", "ren9/schedule.py", "ren9/teamdata.py", "ren9/odds.py", "ren9/form.py", "ren9/lineup.py",
     "ren9/predict.py", "ren9/risk.py", "ren9/selector.py", "ren9/optimizer.py", "ren9/portfolio.py",
     "ren9/report.py", "ren9/backtest.py", "ren9/review.py",
-    "providers/base.py", "providers/espn.py", "providers/sporttery.py", "providers/football_data.py",
-    "providers/c500.py",
-    "models/elo.py", "models/poisson.py", "models/dixon_coles.py", "models/ensemble.py", "models/metrics.py",
+    "providers/__init__.py", "providers/base.py", "providers/espn.py", "providers/sporttery.py",
+    "providers/football_data.py", "providers/c500.py", "providers/clubelo.py", "providers/understat.py",
+    "models/__init__.py", "models/elo.py", "models/poisson.py", "models/dixon_coles.py",
+    "models/ensemble.py", "models/metrics.py",
+    "scripts/_cli.py",
+    "scripts/fetch_schedule.py", "scripts/fetch_team_data.py", "scripts/fetch_odds.py",
+    "scripts/calculate_probability.py", "scripts/calculate_elo.py", "scripts/calculate_risk.py",
+    "scripts/dixon_coles.py", "scripts/select_matches.py", "scripts/optimize_bet.py",
     "scripts/generate_report.py", "scripts/review_results.py", "scripts/backtest.py", "scripts/check_sources.py",
-    "skills/ren9-optimizer.md", "skills/football-odds.md", "skills/football-prediction.md",
+    "skills/ren9-schedule.md", "skills/football-data.md", "skills/football-odds.md",
+    "skills/football-prediction.md", "skills/football-risk.md", "skills/ren9-selector.md",
+    "skills/ren9-optimizer.md", "skills/ren9-review.md",
 )
 LEARNED = "config/model_weights.learned.yaml"      # 回测学习到的集成参数：有则随包发布
 MAX_DEPTH = 1          # 相对路径里最多一个 "/"：根目录/二级目录/文件
