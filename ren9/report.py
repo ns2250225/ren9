@@ -4,12 +4,23 @@ from __future__ import annotations
 import re
 
 from ren9.common import (OUTCOME_ZH, OUTCOMES, RISK_ZH, TEMPLATE_DIR, data_dir, now_iso, picks_zh, read_json)
+from ren9.ev import KEY as EV_KEY, VERDICT_SHORT
 from ren9.lineup import describe as describe_absences
 from ren9.risk import FACTOR_ZH
 
 STRATEGY_ZH ={"conservative": "保守", "balanced": "均衡", "aggressive": "激进"}
 MODEL_ZH = {"elo": "Elo", "poisson": "Poisson", "dixon_coles": "Dixon-Coles", "market": "市场去水"}
 FORM_ZH = {"W": "胜", "D": "平", "L": "负"}
+
+
+def ev_cell(top_ev: float | None, verdict: str | None = None) -> str:
+    """首选 EV 的表格单元格："+3.2% 强正EV" / "−1.6% 负EV·防冷"；无 EV（无赔率）时为 —。"""
+    if top_ev is None:
+        return "—"
+    if not verdict:
+        return f"{top_ev:+.1%}"
+    short = VERDICT_SHORT.get(verdict, "EV")
+    return f"{top_ev:+.1%} {short + '·防冷' if verdict == 'negative' else short}"
 
 
 def render(template: str, ctx: dict) -> str:
@@ -183,6 +194,17 @@ def _match_notes(st: dict, plan: dict | None, selection: dict | None) -> str:
             eg = p.get("expected_goals")
             extra = f"；预期进球 {eg['home']} : {eg['away']}" if eg else ""
             lines.append(f"- 模型置信度 {p['model_confidence']:.2f}，数据质量 {p['data_quality']:.2f}{extra}")
+            ev = p.get("ev") or {}
+            if ev.get("ev_fair"):
+                ef = "；".join(f"{OUTCOME_ZH[o]} {ev['ev_fair'][o]:+.1%}" for o in OUTCOMES)
+                bits = [f"- 期望值EV（对市场去水概率）：{ef}；{ev.get('verdict_zh', '')}"]
+                if ev.get("cold_pick"):
+                    cp = ev["cold_pick"]
+                    bits.append(f"防冷候选：{cp['outcome_zh']}（公平EV {cp['ev']:+.1%}），双选时应优先包住")
+                if ev.get("ev_odds"):
+                    eo = "；".join(f"{OUTCOME_ZH[o]} {ev['ev_odds'][o]:+.1%}" for o in OUTCOMES)
+                    bits.append(f"含水位EV（{ev.get('odds_source') or '可买赔率'}）：{eo}")
+                lines.append("，".join(bits))
         lines.append(f"- 风险 {RISK_ZH.get(r.get('risk_level'), '—')}：" + "；".join(r.get("reasons", [])))
         if r.get("unknown_factors"):
             lines.append(f"- 未知风险因子：{'、'.join(r['unknown_factors'])}")
@@ -225,6 +247,20 @@ def _tickets_md(plan: dict) -> str:
     ])
 
 
+def _ev_plan_line(plan: dict) -> str:
+    """方案统计里的 EV 汇总：正/负 EV 场数与负 EV 场的防冷覆盖情况。"""
+    sels = [s for s in plan.get("selections", []) if s.get("ev_verdict")]
+    if not sels:
+        return "EV判断：无（本期没有比赛能计算期望值，全部缺少赔率）"
+    pos = sum(1 for s in sels if s["ev_verdict"] in ("positive", "strong_positive"))
+    neg = [s for s in sels if s["ev_verdict"] == "negative"]
+    covered = [s["seq"] for s in neg if s["type"] != "单选"]
+    line = (f"EV判断：正EV {pos}场（倾向单选）、负EV {len(neg)}场（建议双选防冷，已双选/全选 {len(covered)}场）")
+    if neg and not covered:
+        line += "；负EV场次受预算限制仍为单选，注意冷门风险"
+    return line
+
+
 def _plan_stats(plan: dict) -> str:
     if not plan or plan.get("status") != "ok":
         return f"未生成正式方案：{(plan or {}).get('message', '')}"
@@ -235,6 +271,7 @@ def _plan_stats(plan: dict) -> str:
         f"单选：{plan['singles']}场",
         f"双选：{plan['doubles']}场",
         f"全选：{plan['triples']}场",
+        _ev_plan_line(plan),
         *(["（以上为方案 A 单张复式的配置）", "",
            f"购买方式：方案 B 多票组合，{len(plan['tickets'])} 张复式票"] if multi else ["", "购买方式：1 张复式票"]),
         f"组合数量：{plan['bet_count']}注",
@@ -261,6 +298,7 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
     for m in sch.get("matches", []):
         p, r, f = preds.get(m["match_id"], {}), risks.get(m["match_id"], {}), forms.get(m["match_id"], {})
         pr = p.get("probabilities")
+        ev = p.get("ev") or {}
         rec = (picks[m["seq"]]["picks_zh"] if m["seq"] in picks
                else OUTCOME_ZH[p["prediction"].lower()] if p.get("prediction") else "—")
 
@@ -283,22 +321,24 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
         rows.append([
             m["seq"], m.get("competition") or "—", _hm(p.get("kickoff") or m.get("kickoff")), m["home_team"],
             m["away_team"], pct(pr["win"]) if pr else "—", pct(pr["draw"]) if pr else "—",
-            pct(pr["loss"]) if pr else "—", rec, RISK_ZH.get(r.get("risk_level"), "—"),
+            pct(pr["loss"]) if pr else "—", rec, ev_cell(ev.get("top_ev")),
+            RISK_ZH.get(r.get("risk_level"), "—"),
             f"{p['model_confidence']:.2f}" if p.get("model_confidence") is not None else "—",
             f"{p['data_quality']:.2f}" if p.get("data_quality") is not None else "—",
             form_adv, motivation_info,
             ("✅ 入选" if m["seq"] in picks else "排除") if plan and plan.get("status") == "ok" else "—",
         ])
-    match_table = table(["场次", "赛事", "开球(北京)", "主队", "客队", "胜", "平", "负", "推荐", "风险", "置信度",
-                         "数据质量", "状态优势", "战意(主/客)", "任九"], rows, "rllllrrrccrrccc")
+    match_table = table(["场次", "赛事", "开球(北京)", "主队", "客队", "胜", "平", "负", "推荐", "首选EV", "风险",
+                         "置信度", "数据质量", "状态优势", "战意(主/客)", "任九"], rows, "rllllrrrrccrrccc")
 
     if plan and plan.get("status") == "ok":
         multi = len(plan.get("tickets") or []) > 1
         selected_table = table(
-            ["场次", "对阵", "推荐", "类型", "覆盖概率", "风险"] + (["多票覆盖"] if multi else []),
-            [[s["seq"], s["match"], s["picks_zh"], s["type"], pct(s["coverage"], 1), RISK_ZH.get(s["risk_level"], "—")]
+            ["场次", "对阵", "推荐", "类型", "覆盖概率", "首选EV", "风险"] + (["多票覆盖"] if multi else []),
+            [[s["seq"], s["match"], s["picks_zh"], s["type"], pct(s["coverage"], 1),
+              ev_cell(s.get("top_ev"), s.get("ev_verdict")), RISK_ZH.get(s["risk_level"], "—")]
              + ([s.get("tickets_picks_zh") or s["picks_zh"]] if multi else [])
-             for s in plan["selections"]], "rllcrc" + ("c" if multi else ""))
+             for s in plan["selections"]], "rllcrcc" + ("c" if multi else ""))
         if multi:
             selected_table += ("\n\n> \"推荐 / 类型 / 覆盖概率\"是单张复式方案（方案 A）的选择；"
                                "\"多票覆盖\"是多票方案（方案 B）各票在该场选到的全部结果，不能照这一列买成一张复式。")
@@ -351,6 +391,7 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
                 "kickoff": preds.get(m["match_id"], {}).get("kickoff") or m.get("kickoff"),
                 "status": preds.get(m["match_id"], {}).get("match_status") or m.get("status"),
                 "probabilities": preds.get(m["match_id"], {}).get("probabilities"),
+                "ev": preds.get(m["match_id"], {}).get("ev"),
                 "model_confidence": preds.get(m["match_id"], {}).get("model_confidence"),
                 "data_quality": preds.get(m["match_id"], {}).get("data_quality"),
                 "risk_level": (risks.get(m["match_id"], {}).get("risk_level") or "UNKNOWN").lower(),
@@ -381,17 +422,16 @@ def build_jczq(st: dict) -> tuple[str, dict]:
     for m in sch.get("matches", []):
         p, r, o = preds.get(m["match_id"], {}), risks.get(m["match_id"], {}), odds.get(m["match_id"], {})
         pr = p.get("probabilities")
+        pev = p.get("ev") or {}
         had = next((s for s in o.get("sources", []) if s["source"] == "sporttery_jc_had"), None)
-        ev = None
-        if pr and had:   # 模型概率 × 官方赔率 − 1：>0 表示模型认为赔率偏高（仅供参考）
-            ev = {k: round(pr[k] * had["odds"][{"win": "home", "draw": "draw", "loss": "away"}[k]] - 1, 3)
-                  for k in OUTCOMES}
+        ev = pev.get("ev_odds") if pr else None   # 模型概率 × 可买赔率 − 1（优先官方赔率，含水位，仅供参考）
         rows.append([
             m.get("match_num") or m["seq"], m.get("competition"), _hm(m.get("kickoff")), m["home_team"],
             m["away_team"], pct(pr["win"]) if pr else "—", pct(pr["draw"]) if pr else "—",
             pct(pr["loss"]) if pr else "—",
             "/".join(f"{had['odds'][k]:.2f}" for k in ("home", "draw", "away")) if had else "未开售",
             OUTCOME_ZH[p["prediction"].lower()] if p.get("prediction") else "—",
+            ev_cell(pev.get("top_ev"), pev.get("verdict")),
             RISK_ZH.get(r.get("risk_level"), "—"),
         ])
         hc = p.get("handicap")
@@ -406,7 +446,7 @@ def build_jczq(st: dict) -> tuple[str, dict]:
         items.append({"match_id": m["match_id"], "match_num": m.get("match_num"), "home_team": m["home_team"],
                       "away_team": m["away_team"], "competition": m.get("competition"), "kickoff": m.get("kickoff"),
                       "probabilities": pr, "prediction": p.get("prediction"), "handicap": hc,
-                      "official_had_odds": had["odds"] if had else None, "model_vs_odds": ev,
+                      "ev": pev or None, "official_had_odds": had["odds"] if had else None, "model_vs_odds": ev,
                       "risk_level": (r.get("risk_level") or "UNKNOWN").lower(),
                       "model_confidence": p.get("model_confidence"), "data_quality": p.get("data_quality")})
     md = "\n\n".join([
@@ -414,7 +454,9 @@ def build_jczq(st: dict) -> tuple[str, dict]:
         f"日期：{sch.get('date')}\n\n报告生成时间：{now_iso()}\n\n数据状态：真实数据；{len(rows)} 场竞彩在售比赛",
         _alerts(st),
         "## 胜平负", table(["编号", "赛事", "开球(北京)", "主队", "客队", "胜", "平", "负", "官方赔率(胜/平/负)",
-                         "模型首选", "风险"], rows, "lllllrrrlcc"),
+                         "模型首选", "首选EV", "风险"], rows, "lllllrrrlcrc"),
+        "> \"首选EV\"为模型首选结果相对市场去水概率的期望值：正 EV 表示模型比市场更看好该结果（越可能打出），"
+        "负 EV 建议双选防冷；JSON 里的 model_vs_odds 是按可买赔率（含水位）计算的期望值，仅供参考。",
         "## 让球胜平负", table(["编号", "对阵", "让球", "模型(胜/平/负)", "官方去水(胜/平/负)", "官方赔率"], hrows),
         "> 让球胜平负的模型概率 = 进球模型（Dixon-Coles / Poisson）的比分分布，按集成后的胜平负概率校准；"
         "没有进球模型的比赛只展示官方去水概率。",
@@ -476,6 +518,29 @@ def build_match(st: dict, seq: int) -> str:
         extra.append(f"- 大小球（{tt['source']}）：{tt['line']} 球，大 {tt['over']} / 小 {tt['under']}")
     mv = o.get("movement") or {}
     extra.append(f"- 赔率波动：{'去水概率最大变动 ' + pct(mv['max_change'], 1) if mv.get('known') else '暂无可比较的历史赔率'}")
+    # 期望值 EV：模型概率相对市场赔率的偏差与单选/双选判断
+    ev = p.get("ev") or {}
+    if ev.get("ev_fair") and pr:
+        fair = (o.get("market") or {}).get("fair_probability") or {}
+        ev_lines = [
+            table(["结果", "模型概率", "市场去水概率", "公平EV", "含水位EV"],
+                  [[OUTCOME_ZH[k], pct(pr[k], 1), pct(fair.get(EV_KEY[k]), 1),
+                    f"{ev['ev_fair'][k]:+.1%}", f"{ev['ev_odds'][k]:+.1%}" if ev.get("ev_odds") else "—"]
+                   for k in OUTCOMES], "crrrr"),
+            "",
+            f"- 判断：{ev.get('verdict_zh', '')}",
+        ]
+        if ev.get("cold_pick"):
+            cp = ev["cold_pick"]
+            ev_lines.append(f"- 防冷候选：{cp['outcome_zh']}（公平EV {cp['ev']:+.1%}），双选时应优先包住该结果")
+        if ev.get("ev_odds"):
+            ev_lines.append(f"- 含水位EV来源：{ev.get('odds_source') or '—'}；传统足彩任九奖金开奖后按奖池浮动，含水位EV只作参考")
+        ev_lines += ["", "> EV = 模型概率相对市场赔率的偏差：公平EV = 模型概率 / 市场去水概率 − 1（剔除各机构水位，判断用它）；"
+                     "含水位EV = 模型概率 × 可买赔率 − 1。正 EV 表示模型比市场更看好该结果（越可能打出），"
+                     "负 EV 的首选建议双选防冷；EV 为模型估计，不构成价值保证。"]
+        ev_section = "\n".join(ev_lines)
+    else:
+        ev_section = "没有市场赔率，无法计算期望值EV。"
     team_table, h2h = "（未能对应到公开数据源，球队数据缺失）", ""
     # 球队状态和战意分析，以及它对概率的修正
     form_lines = [f"- {x}" for x in (f or {}).get("notes", [])]
@@ -551,7 +616,7 @@ def build_match(st: dict, seq: int) -> str:
         "data_quality": f"{p['data_quality']:.2f}" if p.get("data_quality") is not None else "—",
         "risk_level": f"{RISK_ZH.get(r.get('risk_level'), '—')}（评分 {r.get('risk_score')}）；" + "；".join(r.get("reasons", [])),
         "model_table": model_table, "model_details": "\n".join(det), "odds_table": odds_table,
-        "odds_extra": "\n".join(extra), "team_table": team_table, "h2h": h2h,
+        "odds_extra": "\n".join(extra), "ev_section": ev_section, "team_table": team_table, "h2h": h2h,
         "form_analysis": form_analysis_text, "absence_analysis": absence_text, "risk_table": risk_table,
         "missing": "\n".join(f"- {x}" for x in (t or {}).get("missing", ["未采集球队数据"])),
         "sources": "\n".join(dict.fromkeys(srcs)),

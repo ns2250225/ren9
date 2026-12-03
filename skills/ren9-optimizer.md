@@ -54,6 +54,19 @@ N = 1×2×2×1×3×1×1×2×1 = 24 注；每注 2 元 → 48 元
 
 预设在 `config/settings.yaml` 的 `strategy.presets`，可修改。
 
+### EV 防冷（期望值判断）
+
+每场的期望值 EV（见 football-prediction）参与单选/双选的分配，规则由 `config/settings.yaml` 的 `ev` 控制：
+
+- **首选 EV 为正或越高**（市场低估首选，越可能打出）→ 该场的成本厌恶 λ 变大
+  （λ_i = λ + lambda_per_ev·EV，截断到 [lambda_min, lambda_max]），更倾向单选打出；
+- **首选 EV 为负**（市场比模型更不看好首选）→ λ 变小，更倾向双选/全选防冷；
+  双选的第二个结果带 EV 加成（`double_ev_weight`），优先包住 EV 最高的防冷候选（冷门），
+  而不是次概率项；单选永远取概率最高项，与模型 prediction 一致；
+- 没有 EV（无赔率）的比赛用基础 λ 与纯概率排序，行为不变。
+- `selections[]` 每项带 `top_ev`（首选公平EV）、`ev_verdict` / `ev_verdict_zh`（判断）、
+  `cold_pick_zh` / `cold_covered`（防冷候选是否已被包住）、`ev_lambda`（该场调整后的成本厌恶）。
+
 ### 多票组合（默认开启）
 
 一张复式票覆盖的是各场选项相乘的"矩形"，里面包含不少概率极低的组合（例如所有双选场同时打出次选）。
@@ -80,7 +93,9 @@ N = 1×2×2×1×3×1×1×2×1 = 24 注；每注 2 元 → 48 元
   "excluded_matches": [2, 5, 9, 11, 12],
   "selections": [
     {"seq": 1, "match": "博德闪耀 vs LASK林茨", "picks": ["win", "loss"], "picks_zh": "胜负",
-     "type": "双选", "coverage": 0.811, "risk_level": "LOW"}
+     "type": "双选", "coverage": 0.811, "risk_level": "LOW",
+     "top_ev": -0.031, "ev_verdict": "negative", "ev_verdict_zh": "负EV（-3.1%），市场比模型更不看好首选，建议双选防冷",
+     "cold_pick_zh": "负", "cold_covered": true, "ev_lambda": 0.13}
   ],
   "mode": "tickets",
   "tickets": [
@@ -104,6 +119,8 @@ N = 1×2×2×1×3×1×1×2×1 = 24 注；每注 2 元 → 48 元
 
 - `hit_probability` 是假设各场独立时模型估计的 9 场全中概率，是估计值，不是保证。
 - 必须向用户说明：多选增加覆盖的同时增加成本，并不代表一定提高最终收益。
+- EV 防冷是模型估计的判断：正 EV 不保证打出，负 EV 的双选也不保证防住；向用户转述判断时
+  保持报告口径（首选EV 数值 + 强正/正/负EV 标签），不要自行改成"必出"或"必冷"。
 - 筛选未成功（`insufficient` / `invalid_schedule`）时返回 `bet_count: 0` 和原因，不生成方案。
 - 预算不足一注（< 2 元）报错。
 - 本 Skill 只做计算，不购买彩票。

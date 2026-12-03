@@ -72,7 +72,8 @@ def get_odds(date: str = "today", period: str = "", game_type: str = "ren9", ref
 @mcp.tool()
 def predict_match(date: str = "today", period: str = "", game_type: str = "ren9", refresh: bool = False,
                   matches: list[int] | None = None) -> dict:
-    """计算胜平负概率（Elo + Poisson + Dixon-Coles + 市场去水 → 集成）。matches 只重算指定场次。"""
+    """计算胜平负概率（Elo + Poisson + Dixon-Coles + 市场去水 → 集成）与期望值 EV（正EV越可能打出，
+    负EV建议双选防冷）。matches 只重算指定场次。"""
     st = _guard(_ctx(date, game_type, period, refresh, matches), "probabilities")
     return st.get("probabilities", st)
 

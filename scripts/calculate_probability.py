@@ -9,7 +9,7 @@ from _cli import base_parser, main, make_ctx, run, schedule_problem, stage_file
 
 KEEP = ("match_id", "seq", "home_team", "away_team", "competition", "kickoff", "status", "probabilities",
         "prediction", "model_confidence", "data_quality", "models_used", "models_unavailable",
-        "model_probabilities", "weights_used", "expected_goals", "handicap", "reason")
+        "model_probabilities", "weights_used", "expected_goals", "handicap", "ev", "reason")
 
 
 def body():

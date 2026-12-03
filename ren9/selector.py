@@ -2,10 +2,12 @@
 
 MatchScore = w_p·ProbabilityScore + w_a·ModelAgreementScore + w_q·DataQualityScore − w_r·RiskPenalty
 四项都归一化到 0~1；权重来自策略预设，回测学习到权重后可覆盖。
+期望值 EV（见 ren9/ev.py）不参与评分，只作为入选理由与防冷提示展示。
 """
 from __future__ import annotations
 
 from ren9.common import OUTCOMES, model_weights, now_iso, settings
+from ren9.ev import VERDICT_SHORT
 
 
 def score_weights(strategy: str) -> tuple[dict, str]:
@@ -71,7 +73,8 @@ def select(schedule: dict, predictions: dict, risk: dict, team_data: dict | None
         row = {"match_id": m["match_id"], "seq": m["seq"], "home_team": m["home_team"],
                "away_team": m["away_team"], "competition": m.get("competition"),
                "eligible": why is None, "ineligible_reason": why,
-               "risk_level": r.get("risk_level", "UNKNOWN"), "probabilities": p.get("probabilities")}
+               "risk_level": r.get("risk_level", "UNKNOWN"), "probabilities": p.get("probabilities"),
+               "top_ev": (p.get("ev") or {}).get("top_ev"), "ev_verdict": (p.get("ev") or {}).get("verdict")}
         if why is None:
             ps = probability_score(p["probabilities"])
             ag = p.get("agreement")
@@ -119,6 +122,11 @@ def select(schedule: dict, predictions: dict, risk: dict, team_data: dict | None
 def _keep_reason(r: dict) -> str:
     c, p = r["components"], r["probabilities"]
     bits = [f"首选概率 {max(p.values()):.0%}"]
+    if r.get("top_ev") is not None:
+        if r.get("ev_verdict") == "negative":
+            bits.append(f"首选EV {r['top_ev']:+.1%}，建议双选防冷")
+        else:
+            bits.append(f"首选EV {r['top_ev']:+.1%}（{VERDICT_SHORT.get(r.get('ev_verdict'), 'EV')}）")
     if c["agreement"] >= 0.7:
         bits.append("模型一致性好")
     if c["data_quality"] >= 0.7:

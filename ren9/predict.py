@@ -14,6 +14,7 @@ from models import elo as elo_model
 from models import ensemble
 from models.dixon_coles import DixonColesModel
 from models.poisson import PoissonModel, calibrate_matrix, handicap_probs
+from ren9 import ev as ev_mod
 from ren9 import form, history, lineup
 from ren9.common import OUTCOMES, data_sources, model_weights, now_iso, rnd, settings
 
@@ -215,6 +216,8 @@ def predict_match(m: dict, td: dict | None, od: dict | None, sched_official: boo
         agreement=ensemble.agreement(probs),
         weights_used=combined["weights_used"],
     )
+    # 期望值 EV：模型概率相对市场赔率的偏差，用于"单选打出 / 双选防冷"判断（见 ren9/ev.py）
+    out["ev"] = ev_mod.compute(final, (od or {}).get("market"), (od or {}).get("sources") or [])
     eg = details.get("dixon_coles") or details.get("poisson")
     if eg:
         out["expected_goals"] = {"home": eg["home_expected_goals"], "away": eg["away_expected_goals"]}
@@ -261,6 +264,7 @@ def config_fingerprint() -> str:
     import json
 
     cfg = settings()
-    blob = json.dumps([model_weights(), cfg.get("models"), cfg.get("data", {}).get("min_history_matches"),
+    blob = json.dumps([model_weights(), cfg.get("models"), cfg.get("ev"),          # ev 阈值变化 → 判断需重算
+                       cfg.get("data", {}).get("min_history_matches"),
                        cfg.get("data", {}).get("full_weight_matches")], sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]

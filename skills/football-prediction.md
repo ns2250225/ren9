@@ -53,6 +53,14 @@ python ../scripts/backtest.py
   "match_id": "match_001",
   "probabilities": {"win": 0.56, "draw": 0.25, "loss": 0.19},
   "prediction": "WIN",
+  "ev": {
+    "ev_fair": {"win": 0.14, "draw": -0.09, "loss": -0.24},
+    "ev_odds": {"win": 0.12, "draw": -0.18, "loss": -0.31},
+    "odds_source": "竞彩官方胜平负",
+    "top_pick": "win", "top_ev": 0.14,
+    "verdict": "strong_positive", "verdict_zh": "强正EV（+14.0%），市场明显低估，越可能打出，倾向单选",
+    "cold_pick": null
+  },
   "model_confidence": 0.72,
   "data_quality": 0.88,
   "models_used": ["elo", "poisson", "dixon_coles", "market"],
@@ -65,6 +73,11 @@ python ../scripts/backtest.py
 ```
 
 - `probabilities` 三项之和恒为 1（主队视角：win=主胜）。
+- `ev` 是期望值：`ev_fair` = 模型概率 / 市场去水概率 − 1（剔除机构水位，判断用它）；
+  `ev_odds` = 模型概率 × 可买赔率 − 1（优先官方赔率，含水位，只作参考）。
+  首选 EV 为正或越高 → 模型比市场越看好、越可能打出，倾向单选；首选 EV 为负 → 建议双选防冷，
+  双选优先包住 `cold_pick`（EV ≥ cold_min 的非首选结果）。没有市场赔率时 `verdict: "unknown"`，
+  不虚构 EV。阈值在 `config/settings.yaml` 的 `ev`。
 - `model_confidence`：模型一致性 + 模型覆盖度 + 结果明确度的组合指标，**不是命中概率**，要和概率分开展示。
 - `data_quality`：0–1，赛单、球队对应、历史样本、赔率、Elo、积分榜、近况、开球时间、首发的加权完整度。
 - `handicap`：让球胜平负（竞彩扩展），模型概率来自比分矩阵。

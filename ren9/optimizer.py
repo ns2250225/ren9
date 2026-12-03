@@ -7,6 +7,14 @@
 λ 为成本厌恶：只有覆盖率提升超过 2^λ 倍才值得把单选升为双选。
 9 场 × 3 种选择数共 3^9 = 19683 种配置，直接穷举求精确最优。
 
+期望值 EV 防冷（见 ren9/ev.py 与 settings.yaml 的 ev）：
+- 每场的成本厌恶 λ_i 按首选公平EV 调整：λ_i = λ + lambda_per_ev·EV首选。
+  正 EV（市场低估首选，越可能打出）→ λ_i 变大，更倾向单选；
+  负 EV（市场比模型更不看好首选）→ λ_i 变小，更倾向双选/全选防冷。
+- 多选的选项排序带 EV 加成（value × (1 + w·max(EV,0))）：双选防冷时优先包住高 EV 的冷门，
+  而不是次概率项；单选永远取概率最高项（与模型 prediction 一致）。
+- 没有 EV（无赔率）的比赛用基础 λ 与纯概率排序，行为不变。
+
 多票组合（策略预设 max_tickets > 1 时启用）：同样的预算拆成几张互不重叠的复式票（见 portfolio.py），
 去掉单张复式里概率极低的组合，换成概率更高的组合。多票方案的全中概率更高时采用多票方案，
 并保留单张复式的结果（compound_alternative）供对照。
@@ -16,20 +24,22 @@ from __future__ import annotations
 import itertools
 import math
 
+from ren9 import ev as ev_mod
 from ren9 import portfolio
 from ren9.common import OUTCOMES, OUTCOME_ZH, now_iso, picks_zh, settings
 
 
-VERSION = 3          # 方案结构或优化逻辑变化时加 1，已保存的方案会自动重算
+VERSION = 4          # 方案结构或优化逻辑变化时加 1，已保存的方案会自动重算
 
 
 def fingerprint() -> str:
-    """方案指纹：优化逻辑版本 + 策略预设。任一变化后，缓存里已保存的方案需要重算。"""
+    """方案指纹：优化逻辑版本 + 策略预设 + EV 判断参数。任一变化后，缓存里已保存的方案需要重算。"""
     import hashlib
     import json
 
     cfg = settings()
-    blob = json.dumps([VERSION, cfg.get("strategy", {}).get("presets"), cfg["lottery"]], sort_keys=True, default=str)
+    blob = json.dumps([VERSION, cfg.get("strategy", {}).get("presets"), cfg["lottery"], cfg.get("ev")],
+                      sort_keys=True, default=str)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
 
 
@@ -61,11 +71,21 @@ def preset(strategy: str, budget: float | None = None) -> dict:
     return p
 
 
-def _options(p: dict, q: dict | None, alpha: float) -> list[tuple[list[str], float, float]]:
-    """某一场 k=1,2,3 时的最优选项集合：[(选项, 目标值 f, 覆盖概率)]。"""
+def _options(p: dict, q: dict | None, alpha: float,
+             ev_fair: dict | None = None, evw: float = 0.0) -> list[tuple[list[str], float, float]]:
+    """某一场 k=1,2,3 时的最优选项集合：[(选项, 目标值 f, 覆盖概率)]。
+
+    排序价值 = p·q^(−α)，EV 加成见 ev.boosted_value（双选防冷时优先包住高 EV 的冷门）。
+    α = 0（不带冷门偏好）时第一项恒为概率最高项，保证单选与模型 prediction 一致。
+    """
     q = q or p
-    value = {o: p[o] * max(q[o], 1e-6) ** (-alpha) for o in OUTCOMES}
+    value = {o: ev_mod.boosted_value(p[o], q[o], alpha, (ev_fair or {}).get(o), evw) for o in OUTCOMES}
     order = sorted(OUTCOMES, key=lambda o: (-value[o], OUTCOMES.index(o)))
+    if alpha == 0:
+        top_p = min(OUTCOMES, key=lambda o: (-p[o], OUTCOMES.index(o)))
+        if order[0] != top_p:
+            order.remove(top_p)
+            order.insert(0, top_p)
     out = []
     for k in (1, 2, 3):
         pick = [o for o in OUTCOMES if o in order[:k]]
@@ -73,8 +93,10 @@ def _options(p: dict, q: dict | None, alpha: float) -> list[tuple[list[str], flo
     return out
 
 
-def _selection(m: dict, picks: list[str]) -> dict:
+def _selection(m: dict, picks: list[str], ev_lambda: float | None = None) -> dict:
     top = max(OUTCOMES, key=lambda x: m["probabilities"][x])
+    ev = m.get("ev") or {}
+    cold = ev.get("cold_pick")
     return {
         "seq": m["seq"], "match_id": m.get("match_id"),
         "match": f"{m['home_team']} vs {m['away_team']}",
@@ -83,6 +105,13 @@ def _selection(m: dict, picks: list[str]) -> dict:
         "coverage": round(sum(m["probabilities"][o] for o in picks), 4),
         "includes_cold": any(p != top and m["probabilities"][p] < 0.30 for p in picks) and len(picks) < 3,
         "risk_level": m.get("risk_level"),
+        # 期望值 EV 与防冷判断（无赔率的比赛为 None / unknown）
+        "top_ev": ev.get("top_ev"),
+        "ev_verdict": ev.get("verdict"),
+        "ev_verdict_zh": ev.get("verdict_zh"),
+        "cold_pick_zh": cold.get("outcome_zh") if cold else None,
+        "cold_covered": bool(cold and cold["outcome"] in picks),
+        "ev_lambda": ev_lambda,
     }
 
 
@@ -96,14 +125,20 @@ def _ticket(no: int, matches: list[dict], picks: list[list[str]], unit: float, p
 
 def optimize(matches: list[dict], strategy: str = "balanced", budget: float | None = None,
              max_tickets: int | None = None) -> dict:
-    """matches: 选中的 9 场，每项含 seq / home_team / away_team / probabilities / market(可无) / risk_level。
+    """matches: 选中的 9 场，每项含 seq / home_team / away_team / probabilities / market(可无) / risk_level，
+    以及可选的 ev（ren9/ev.compute 的输出，含 top_ev 与 ev_fair）。
 
     max_tickets: 最多拆成几张复式票（缺省用策略预设；1 = 只出一张复式）。
     """
     ps = preset(strategy, budget)
     max_bets, max_d, max_t = ps["max_bets"], ps.get("max_doubles", 9), ps.get("max_triples", 9)
     lam, alpha = ps.get("cost_aversion", 0.0), ps.get("cold_alpha", 0.0)
-    opts = [_options(m["probabilities"], m.get("market"), alpha) for m in matches]
+    ecfg = ev_mod.config()
+    evw = ecfg["double_ev_weight"]
+    # 每场的成本厌恶：正 EV 更倾向单选，负 EV 更倾向双选/全选防冷（见模块 docstring）
+    lams = [ev_mod.lambda_for(m.get("ev"), lam, ecfg) for m in matches]
+    opts = [_options(m["probabilities"], m.get("market"), alpha,
+                     (m.get("ev") or {}).get("ev_fair"), evw) for m in matches]
     n = len(matches)
     best, best_key = None, None
     for ks in itertools.product((0, 1, 2), repeat=n):
@@ -113,7 +148,9 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
         bets = (2 ** doubles) * (3 ** triples)
         if bets > max_bets:
             continue
-        obj = sum(math.log(max(opts[i][k][1], 1e-12)) for i, k in enumerate(ks)) - lam * math.log(bets)
+        # λ 按场取：N = Π|S_i| ⇒ λ·log N = Σ λ_i·log|S_i|，各场 λ_i 可以不同
+        obj = sum(math.log(max(opts[i][k][1], 1e-12)) for i, k in enumerate(ks)) \
+            - sum(lams[i] * math.log(ks[i] + 1) for i in range(n))
         key = (round(obj, 10), -bets)
         if best_key is None or key > best_key:
             best, best_key = ks, key
@@ -135,9 +172,13 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
     max_tk = int(ps.get("max_tickets", 1) if max_tickets is None else max_tickets)
     if max_tk > 1 and max_bets > 1:
         values = None
-        if alpha > 0:
-            values = [{o: m["probabilities"][o] * max((m.get("market") or m["probabilities"])[o], 1e-6) ** (-alpha)
-                       for o in OUTCOMES} for m in matches]
+        if alpha > 0 or evw > 0:
+            values = []
+            for m in matches:
+                q = m.get("market") or m["probabilities"]
+                ef = (m.get("ev") or {}).get("ev_fair") or {}
+                values.append({o: ev_mod.boosted_value(m["probabilities"][o], q[o], alpha, ef.get(o), evw)
+                               for o in OUTCOMES})
         pf = portfolio.optimize([m["probabilities"] for m in matches], max_bets, max_tk, values, lam)
         if len(pf["tickets"]) > 1 and pf["hit_probability"] > hit + 1e-9:
             tickets = [_ticket(i + 1, matches, t["picks"], unit, t["probability"])
@@ -150,7 +191,7 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
     # 它可能比单张复式多出个别结果（副票换成的次选），不能当成一张复式票去买。
     selections = []
     for idx, (m, picks) in enumerate(zip(matches, compound_picks)):
-        s = _selection(m, picks)
+        s = _selection(m, picks, lams[idx])
         union = {o for t in tickets for o in t["selections"][idx]["picks"]}
         s["tickets_picks"] = [o for o in OUTCOMES if o in union]
         s["tickets_picks_zh"] = picks_zh(s["tickets_picks"])
@@ -180,8 +221,10 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
         "hit_probability": round(hit, 6),
         "all_singles_hit_probability": round(singles_hit, 6),
         "params": {"cost_aversion": lam, "cold_alpha": alpha, "max_doubles": max_d, "max_triples": max_t,
-                   "max_tickets": max_tk},
-        "note": "多选会提高组合覆盖率，但成本同比例增加，并不代表一定提高最终收益。",
+                   "max_tickets": max_tk, "ev_lambda_per_ev": ecfg["lambda_per_ev"],
+                   "double_ev_weight": evw},
+        "note": "多选会提高组合覆盖率，但成本同比例增加，并不代表一定提高最终收益。"
+                "负EV场次按 EV 防冷规则优先双选（见报告 EV 列），EV 为模型估计，不是价值保证。",
     }
 
 
@@ -208,6 +251,7 @@ def build_plan(selection: dict, predictions: dict, risk: dict, odds: dict | None
                 "away_team": row["away_team"], "probabilities": preds[row["match_id"]]["probabilities"],
                 "market": ({"win": mk["fair_probability"]["home"], "draw": mk["fair_probability"]["draw"],
                             "loss": mk["fair_probability"]["away"]} if mk else None),
+                "ev": preds[row["match_id"]].get("ev"),
                 "risk_level": risks.get(row["match_id"], {}).get("risk_level"),
             }
         )

@@ -24,7 +24,8 @@ def body():
                                         "score_weights", "score_weights_source")}
         item["matches"] = sel["matches"] if args.full else [
             {"seq": r["seq"], "match": f"{r['home_team']} vs {r['away_team']}", "selected": r.get("selected", False),
-             "match_score": r["match_score"], "risk_level": r["risk_level"], "reason": r.get("reason") or r.get("ineligible_reason")}
+             "match_score": r["match_score"], "risk_level": r["risk_level"], "top_ev": r.get("top_ev"),
+             "reason": r.get("reason") or r.get("ineligible_reason")}
             for r in sel["matches"]]
         out[s] = item
     result = out[ctx.strategy] if len(out) == 1 else {"status": "ok", "strategies": out}

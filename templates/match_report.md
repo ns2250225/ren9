@@ -27,6 +27,10 @@
 
 {{odds_extra}}
 
+## 期望值（EV）
+
+{{ev_section}}
+
 ## 球队数据
 
 {{team_table}}

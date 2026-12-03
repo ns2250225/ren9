@@ -1,8 +1,9 @@
 # Ren9 Analyst — 足彩任九智能推荐分析 Skill
 
 面向中国体育彩票**传统足彩任选 9 场**的通用 Agent Skill：自动获取官方 14 场赛单，采集公开数据，
-用 Elo / Poisson / Dixon-Coles / 市场去水概率融合计算胜平负概率，评估风险，14 选 9，
-优化单选 / 双选组合并拆成多张互不重叠的复式票（同样注数下全中概率更高），生成报告并在开奖后复盘。
+用 Elo / Poisson / Dixon-Coles / 市场去水概率融合计算胜平负概率与期望值 EV，评估风险，14 选 9，
+按"正 EV 倾向单选打出、负 EV 双选防冷"优化单选 / 双选组合并拆成多张互不重叠的复式票
+（同样注数下全中概率更高），生成报告并在开奖后复盘。
 扩展支持竞彩足球胜平负、让球胜平负。
 
 - 本地运行，无需后端、无需 GPU、无需付费 API 或 API Key
@@ -89,7 +90,7 @@ python scripts/optimize_bet.py --count "3;31;10;3;310;0;3;31;0"   # 只算注数
 | `--full` | 输出完整 JSON；`--print` 直接输出 Markdown 报告 |
 
 各阶段结果保存在 `data/cache/runs/<玩法>_<期号>/`，后续阶段自动复用；上游变化
-（赛程变更、`--refresh`、模型权重变化）会触发下游重算。
+（赛程变更、`--refresh`、模型权重变化、EV 阈值变化）会触发下游重算。
 
 ## 工作流程
 
@@ -98,9 +99,10 @@ python scripts/optimize_bet.py --count "3;31;10;3;310;0;3;31;0"   # 只算注数
    → 球队与比赛数据（每项带来源与时间）
    → 赔率（官方与商业来源分开）→ 隐含概率 → 去水概率 → 按水位加权的市场共识
    → Elo / Poisson / Dixon-Coles / 市场 → 集成概率（回测学习的对数线性池化）
+   → 期望值 EV（公平EV = 模型概率 / 市场去水概率 − 1；正EV越可能打出，负EV双选防冷）
    → 风险分级 LOW / MEDIUM / HIGH / UNKNOWN
    → 数据过滤 → MatchScore → 选 9 排 5
-   → 单选 / 双选 / 全选优化（预算约束）→ 拆成多张互不重叠的复式票（购买清单）
+   → 单选 / 双选 / 全选优化（预算约束 + EV 防冷）→ 拆成多张互不重叠的复式票（购买清单）
    → Markdown + JSON 报告 → 保存预测与数据快照
    → 开奖后复盘（Accuracy / Brier / Log Loss / RPS / 校准 / 真实 ROI）
 ```
@@ -143,6 +145,26 @@ python scripts/optimize_bet.py --count "3;31;10;3;310;0;3;31;0"   # 只算注数
 | 集成 | 回测学习的对数线性池化（有赔率 / 无赔率的比赛各一套参数）；缺失模型自动剔除；历史样本少的模型按样本量降权 |
 
 `model_confidence` 是模型一致性 / 覆盖度 / 结果明确度的组合指标，不是命中概率。
+
+### 期望值 EV 与防冷判断
+
+每场比赛计算三个结果的期望值（`ren9/ev.py`，输出在预测的 `ev` 字段）：
+
+| 口径 | 公式 | 用途 |
+|---|---|---|
+| 公平EV | 模型概率 / 市场去水概率 − 1 | 剔除各机构水位（5%~14%），跨来源可比，**判断用它** |
+| 含水位EV | 模型概率 × 可买赔率 − 1 | 按实际能买的赔率算价值；水位成本所致普遍为负，任九奖金浮动，只作参考 |
+
+判断规则（阈值在 `config/settings.yaml` 的 `ev`）：
+
+- 首选公平EV ≥ 3%（`strong_positive`）→ 强正EV：市场明显低估，越可能打出，倾向单选；
+- 首选公平EV > 0 → 正EV，可以单选；
+- 首选公平EV < −1%（`negative`）→ 负EV：市场比模型更不看好首选，**建议双选防冷**；
+- 非首选结果公平EV ≥ 5%（`cold_min`）→ 提示为防冷候选，双选优先包住它。
+
+优化器按 EV 调整每场的成本厌恶（正 EV 场更倾向单选，负 EV 场更倾向双选/全选），
+双选排序带 EV 加成让防冷双选包住高 EV 的冷门；单选始终取概率最高项，与模型 prediction 一致。
+没有赔率的比赛无法计算 EV（显示 —），不会编造。EV 是模型估计，正 EV 不保证打出。
 
 ### 回测结果
 
@@ -235,8 +257,8 @@ MCP 不是必需依赖，CLI 提供同样的功能。
 SKILL.md            主 Skill 入口与调度规则
 skills/             8 个子 Skill（skills/<名称>.md）
 scripts/            CLI 入口
-ren9/               核心库：schedule / teamdata / odds / predict / risk / selector / optimizer /
-                    portfolio（多票组合）/ report / review / backtest / pipeline / store
+ren9/               核心库：schedule / teamdata / odds / ev（期望值）/ predict / risk / selector /
+                    optimizer / portfolio（多票组合）/ report / review / backtest / pipeline / store
 providers/          数据源适配器：sporttery / espn / football_data / c500 / clubelo / understat
 models/             elo / poisson / dixon_coles / ensemble / metrics
 config/             settings / data_sources / model_weights / team_aliases

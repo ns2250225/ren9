@@ -5,12 +5,14 @@ display_name: 足彩任九智能推荐分析
 display_name_en: Ren9 Analyst
 description_zh: >
   自动获取中国体彩传统足彩任选9场的官方14场赛单，采集公开数据，用 Elo / Poisson / Dixon-Coles /
-  市场赔率融合计算胜平负概率，评估风险，从14场中筛选9场，优化单选与双选组合，生成分析报告并在开奖后复盘。
-  同时支持竞彩足球胜平负、让球胜平负。仅做数据分析，不保证命中或盈利，不代购彩票。
+  市场赔率融合计算胜平负概率与期望值（EV），评估风险，从14场中筛选9场，按"正EV倾向单选、负EV双选防冷"
+  优化单选与双选组合，生成分析报告并在开奖后复盘。同时支持竞彩足球胜平负、让球胜平负。
+  仅做数据分析，不保证命中或盈利，不代购彩票。
 description_en: >
   Fetches the official 14-match coupon of China Sports Lottery Ren9 (pick 9 of 14), collects free public
-  football data, computes win/draw/loss probabilities with an Elo / Poisson / Dixon-Coles / market-odds
-  ensemble, grades match risk, selects nine matches, optimizes single and double picks under a budget,
+  football data, computes win/draw/loss probabilities and expected value (EV) with an Elo / Poisson /
+  Dixon-Coles / market-odds ensemble, grades match risk, selects nine matches, optimizes single and
+  double picks under a budget (positive EV favors singles, negative EV favors upset-guard doubles),
   generates reports and reviews predictions after the draw. Also covers Jingcai 1X2 and handicap 1X2.
   Analysis only: no guarantee of winning, no ticket purchasing.
 description: >
@@ -30,7 +32,7 @@ metadata:
 # Ren9 Analyst — 足彩任九智能推荐分析
 
 面向中国体育彩票**传统足彩任选 9 场**的分析 Skill：自动获取官方 14 场赛单 → 采集公开数据 →
-多模型计算胜平负概率 → 风险分析 → 14 选 9 → 单选/双选优化 → 生成报告 → 赛后复盘。
+多模型计算胜平负概率与期望值 EV → 风险分析 → 14 选 9 → 单选/双选优化（EV 防冷）→ 生成报告 → 赛后复盘。
 扩展支持竞彩足球胜平负、让球胜平负。
 
 **分工**：你（Agent）负责理解用户意图、调用脚本、解释结果；所有概率、赔率、注数、筛选结果
@@ -82,6 +84,7 @@ python "$SKILL_DIR/scripts/generate_report.py" --date today
    方案是多票组合时（报告里的"购买清单"，JSON 里的 `tickets`），**必须逐票列出每张复式票的 9 场选择、
    注数和金额**。报告给出两种二选一的买法：方案 A 单张复式（即"推荐"一列）和方案 B 多票组合；
    "多票覆盖"一列只是各票选择的合并，不能当成一张复式票去买。
+   报告的"首选EV"列按 EV 给出单选/双选防冷判断（见下方规则 4），转述时保持口径一致。
 4. **赛后**：用户要求复盘时运行 `review_results.py`，开奖前会返回 `pending`。
 
 需要分步执行或查看中间结果时，使用下面的子 Skill（每个都可独立运行）。
@@ -93,7 +96,7 @@ python "$SKILL_DIR/scripts/generate_report.py" --date today
 | [ren9-schedule](skills/ren9-schedule.md) | 官方 14 场赛单获取与校验 | `scripts/fetch_schedule.py` |
 | [football-data](skills/football-data.md) | 球队与比赛数据采集 | `scripts/fetch_team_data.py` |
 | [football-odds](skills/football-odds.md) | 赔率、隐含概率、去水概率 | `scripts/fetch_odds.py` |
-| [football-prediction](skills/football-prediction.md) | Elo / Poisson / Dixon-Coles / 集成概率 | `scripts/calculate_probability.py`、`calculate_elo.py`、`dixon_coles.py`、`backtest.py` |
+| [football-prediction](skills/football-prediction.md) | Elo / Poisson / Dixon-Coles / 集成概率 / 期望值EV | `scripts/calculate_probability.py`、`calculate_elo.py`、`dixon_coles.py`、`backtest.py` |
 | [football-risk](skills/football-risk.md) | 冷门与风险分析 | `scripts/calculate_risk.py` |
 | [ren9-selector](skills/ren9-selector.md) | 14 选 9 | `scripts/select_matches.py` |
 | [ren9-optimizer](skills/ren9-optimizer.md) | 单选/双选组合优化 | `scripts/optimize_bet.py` |
@@ -123,11 +126,17 @@ python scripts/generate_report.py --date today --period 26169
 2. **传统足彩 ≠ 竞彩**：竞彩比赛列表不能代替传统足彩 14 场赛单，也不能用其他联赛比赛补齐。
 3. **概率不是保证**：`probabilities` 是模型估计；`model_confidence` 是模型一致性指标，
    不是命中概率，两者要分开说；`hit_probability` 是假设各场独立的估计值。
-4. **多选的代价**：说明双选/全选提高覆盖率的同时成本同比例增加，不代表提高最终收益。
-5. **截止时间**：输出里 `post_deadline: true` 或报告提示已过销售截止时间时，明确告诉用户
+4. **EV 的含义与用法**：EV 是模型概率相对市场赔率的偏差（公平EV = 模型概率 / 市场去水概率 − 1，
+   剔除了机构水位）。首选 EV 为正或越高，说明模型比市场越看好该结果、越可能打出，倾向单选；
+   首选 EV 为负（低于 `ev.negative` 阈值）说明市场比模型更不看好首选，该场应双选防冷，
+   双选优先包住 EV 最高的防冷候选（报告 `cold_pick`）。注意：EV 是模型估计，正 EV 不保证打出；
+   含水位EV（按可买赔率计算）普遍为负属正常——水位成本所致，任九奖金开奖后按奖池浮动，
+   不要把含水位 EV 当作判断依据；没有赔率的比赛无法计算 EV（显示 —），不要编造。
+5. **多选的代价**：说明双选/全选提高覆盖率的同时成本同比例增加，不代表提高最终收益。
+6. **截止时间**：输出里 `post_deadline: true` 或报告提示已过销售截止时间时，明确告诉用户
    本期已停售，结果仅供参考、不计入复盘。
-6. **不做的事**：不代购彩票、不登录体彩网站、不涉及支付、不承诺中奖或盈利。
-7. **每次呈现推荐都附上风险提示**（报告末尾已包含）。
+7. **不做的事**：不代购彩票、不登录体彩网站、不涉及支付、不承诺中奖或盈利。
+8. **每次呈现推荐都附上风险提示**（报告末尾已包含）。
 
 ## 定时运行
 
@@ -140,7 +149,7 @@ python scripts/generate_report.py --date today --period 26169
 - 可选 MCP 模式：`python mcp_server.py`（需要 `pip install mcp`），暴露 `get_ren9_schedule`、
   `get_match_data`、`get_odds`、`predict_match`、`analyze_risk`、`select_nine_matches`、
   `optimize_bet`、`generate_report`、`review_predictions`。不支持 MCP 的 Agent 用上面的 CLI 即可，功能相同。
-- 配置：`config/settings.yaml`（策略预算、缓存、阈值）、`config/model_weights.yaml`（模型权重）、
+- 配置：`config/settings.yaml`（策略预算、缓存、EV 阈值）、`config/model_weights.yaml`（模型权重）、
   `config/data_sources.yaml`（数据源与赛事映射）、`config/team_aliases.yaml`（球队中英文名）。
 - 模型权重校准：`python scripts/backtest.py`（时间切分回测，自动学习集成权重）。
 - 更多说明见 [README.md](README.md)。
