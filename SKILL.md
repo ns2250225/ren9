@@ -152,5 +152,5 @@ python scripts/generate_report.py --date today --period 26169
   `optimize_bet`、`generate_report`、`review_predictions`。不支持 MCP 的 Agent 用上面的 CLI 即可，功能相同。
 - 配置：`config/settings.yaml`（策略预算、缓存、EV 阈值）、`config/model_weights.yaml`（模型权重，含自建模型
   最低份额 `min_model_share`）、`config/data_sources.yaml`（数据源与赛事映射）、`config/team_aliases.yaml`（球队中英文名）。
-- 模型权重校准：`python scripts/backtest.py`（时间切分回测，自动学习集成权重；任九命中率与 ROI 用最近 100 期官方赛单回测，`--periods` 调整期数，0 跳过）。
+- 模型权重校准：`python scripts/backtest.py`（时间切分回测，自动学习集成权重；任九命中率与 ROI 用最近 100 期官方赛单回测——数据优先读 lottery_lab 本地库（`data/vendor/lottery_lab`，库缺失时自动回退体彩官方接口，回填方法见 README），`--periods` 调整期数，0 跳过）。
 - 更多说明见 [README.md](README.md)。

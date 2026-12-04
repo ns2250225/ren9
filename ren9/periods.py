@@ -1,5 +1,8 @@
 """真实任九期次回测：最近 N 期的官方 14 场赛单 + 官方赛果 + 官方奖金。
 
+期次数据优先读 lottery_lab 本地库（providers/lottery_lab.py；vendored 于
+data/vendor/lottery_lab，由其 collect-draws 从体彩官方接口回填），库缺失或期数
+不足时回退体彩官方接口，每期的 source 字段记录实际来源。
 官方历史期不再提供赔率，市场概率取 football-data.co.uk 历史文件的赛前平均赔率（与联赛回测
 同源）；每场概率由对应联赛 walk-forward 的赛前概率给出（拟合数据严格早于比赛日期）。
 欧冠 / 欧国联 / 世界杯等 football-data 覆盖不到的比赛无法回放：跳过并在覆盖统计中说明，
@@ -17,7 +20,8 @@ from ren9.risk import closeness
 from ren9.review import TAX_RATE, TAX_THRESHOLD
 from ren9.selector import probability_score
 from ren9.teams import TeamResolver, best_match
-from providers import sporttery
+from providers import lottery_lab, sporttery
+from providers.base import ProviderError
 
 # 官方赛事名与 config/data_sources.yaml 的赛事名不一致时在这里对齐
 COMPETITION_ALIAS = {"瑞超": "瑞典超", "英联赛杯": "英联杯", "国际赛": "友谊赛"}
@@ -26,17 +30,33 @@ STRATEGIES = ("conservative", "balanced", "aggressive")
 
 
 def fetch(count: int = 100, refresh: bool = False) -> list[dict]:
-    """取最近 count 期已完整开奖的任九期次，按期号从旧到新返回。"""
-    rows: list[dict] = []
-    page = 1
-    while len(rows) < count and page <= 10:
-        batch = sporttery.fetch_ren9_history(page=page, page_size=50, refresh=refresh)
-        if not batch:
-            break
-        rows.extend(batch)
-        page += 1
-    complete = [d for d in rows if d.get("complete") and d.get("period")]
-    return sorted(complete, key=lambda d: d["period"])[-count:]
+    """取最近 count 期已完整开奖的任九期次，按期号从旧到新返回。
+
+    优先读 lottery_lab 本地库；库缺失/打不开/期数不足时回退体彩官方接口
+    （分页上限 10 页 × 50 期）；官方接口也不可用时用库里已有的期次兜底。
+    每期的 source 字段记录实际来源。
+    """
+    try:
+        local = lottery_lab.fetch_ren9_history(count, refresh=refresh)
+        if len(local) >= count:
+            return local
+    except ProviderError:
+        local = []
+    try:
+        rows: list[dict] = []
+        page = 1
+        while len(rows) < count and page <= 10:
+            batch = sporttery.fetch_ren9_history(page=page, page_size=50, refresh=refresh)
+            if not batch:
+                break
+            rows.extend(batch)
+            page += 1
+        complete = [d for d in rows if d.get("complete") and d.get("period")]
+        return sorted(complete, key=lambda d: d["period"])[-count:]
+    except ProviderError:
+        if local:
+            return local
+        raise
 
 
 def fd_competition(name: str) -> dict | None:

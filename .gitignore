@@ -9,3 +9,4 @@ data/results/*
 !data/*/.gitkeep
 dist/
 *.backup
+data/vendor/

@@ -235,7 +235,10 @@ def get_ren9_schedule(day: str, period: str | None = None, manual: str | None = 
     if manual:
         if not cfg["data"].get("allow_manual_schedule", True):
             raise ValueError("配置禁止使用手动赛单 (data.allow_manual_schedule=false)")
-        text = Path(manual).read_text(encoding="utf-8") if Path(manual).exists() else manual
+        try:      # manual 既可以是文件路径，也可以直接是 CSV 内容（超长字符串当路径会 OSError）
+            text = Path(manual).read_text(encoding="utf-8") if Path(manual).exists() else manual
+        except OSError:
+            text = manual
         period = period or f"manual-{day}"
         sched = {
             "period": period, "game_type": "ren9", "game_name": "任选9场（手动赛单）",

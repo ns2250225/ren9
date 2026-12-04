@@ -4,51 +4,51 @@ ensemble:
     elo: 0.0
     poisson: 0.0
     dixon_coles: 0.0
-    market: 1.093
+    market: 1.0995
   bias:
-    win: -0.001
-    draw: 0.0839
+    win: -0.007
+    draw: 0.0856
     loss: 0.0
-  log_loss: 0.9889
-  samples: 14784
+  log_loss: 0.987
+  samples: 13795
   no_market:
     weights:
-      elo: 0.7935
-      poisson: 0.2453
-      dixon_coles: 0.1525
+      elo: 0.8251
+      poisson: 0.2596
+      dixon_coles: 0.126
     bias:
-      win: -0.015
-      draw: 0.0993
+      win: -0.0253
+      draw: 0.1039
       loss: 0.0
-    log_loss: 1.0054
-  fitted_at: '2026-12-04T12:49:51+08:00'
-  source: backtest:E0,E1,E2,D1,D2,I1,I2,SP1,SP2,F1,F2,N1,P1,B1,T1,SC0
+    log_loss: 1.0033
+  fitted_at: '2026-12-05T04:20:40+08:00'
+  source: backtest:E0,E1,E2,D1,D2,I1,I2,SP1,SP2,F1,F2,N1,P1,B1,T1,SC0,SWE,NOR,FIN,BRA,USA
 elo_draw_nu: 0.76
 selector:
   weights:
-    probability: 0.5284
+    probability: 0.53
     agreement: 0.0
     data_quality: 0.15
-    risk: 0.3216
-  samples: 14784
+    risk: 0.32
+  samples: 13795
 form_adjust:
   form_coef: 0.0
-  motivation_coef: 0.086
-  fit_log_loss_before: 0.99074
-  fit_log_loss_after: 0.99067
-  samples: 14784
+  motivation_coef: 0.0812
+  fit_log_loss_before: 0.98869
+  fit_log_loss_after: 0.98862
+  samples: 13795
   holdout_before:
-    n: 9856
-    accuracy: 0.5134
-    brier: 0.5926
-    log_loss: 0.9928
-    rps: 0.2025
+    n: 9197
+    accuracy: 0.5179
+    brier: 0.5893
+    log_loss: 0.9883
+    rps: 0.2012
   holdout_after:
-    n: 9856
-    accuracy: 0.5144
-    brier: 0.5925
-    log_loss: 0.9927
-    rps: 0.2025
+    n: 9197
+    accuracy: 0.5186
+    brier: 0.5893
+    log_loss: 0.9882
+    rps: 0.2011
   improves_holdout: true
-  fitted_at: '2026-12-04T12:49:51+08:00'
-  source: backtest:E0,E1,E2,D1,D2,I1,I2,SP1,SP2,F1,F2,N1,P1,B1,T1,SC0
+  fitted_at: '2026-12-05T04:20:40+08:00'
+  source: backtest:E0,E1,E2,D1,D2,I1,I2,SP1,SP2,F1,F2,N1,P1,B1,T1,SC0,SWE,NOR,FIN,BRA,USA

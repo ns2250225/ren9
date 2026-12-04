@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NAME = "ren9-analyst"
-SKIP_DIRS = {"data", "dist", ".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".idea", ".vscode", ".claude"}
+SKIP_DIRS = {"data", "dist", ".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".idea", ".vscode", ".claude", ".zcode"}
 SKIP_FILES = {"prd.md", ".gitignore", "package.py"}      # 打包脚本自身不属于 Skill 运行内容
 SKIP_SUFFIX = {".pyc", ".pyo", ".zip", ".sqlite", ".db",
                ".backup", ".bak", ".orig", ".rej", ".tmp", ".swp", ".log"}      # 备份 / 临时文件
@@ -37,6 +37,7 @@ REQUIRED = (
     "ren9/portfolio.py", "ren9/report.py", "ren9/backtest.py", "ren9/periods.py", "ren9/review.py",
     "providers/__init__.py", "providers/base.py", "providers/espn.py", "providers/sporttery.py",
     "providers/football_data.py", "providers/c500.py", "providers/clubelo.py", "providers/understat.py",
+    "providers/lottery_lab.py",
     "models/__init__.py", "models/elo.py", "models/poisson.py", "models/dixon_coles.py",
     "models/ensemble.py", "models/metrics.py",
     "scripts/_cli.py",

@@ -65,6 +65,15 @@ sources:
       league: /getLeagueData/{league}/{season}
     status: unreachable      # 2026-11-24 实测返回维护页；不可用时改用 football-data.co.uk 的 xG 列
     api_key: false
+  lottery_lab:
+    name: lottery_lab 本地库（任九回测数据源；项目 vendored 于 data/vendor/lottery_lab）
+    kind: external
+    # 库文件路径（相对项目根）；环境变量 REN9_LOTTERY_LAB_DB 可覆盖。
+    # 由 lottery_lab 的 collect-draws 从体彩官方接口回填，ren9 只读：
+    #   cd data/vendor/lottery_lab && PYTHONPATH=src .venv/bin/python -m lottery_lab.cli collect-draws
+    db: data/vendor/lottery_lab/data/football.db
+    status: verified         # 2026-12-05 实测：回填 760 期，赛果/对阵/奖金与官方接口逐期一致
+    api_key: false
 
 # 传统足彩/竞彩的赛事中文名 → 各数据源的联赛代码。
 # espn: ESPN 联赛 slug；fd: football-data.co.uk 主联赛代码；fd_extra: /new/ 下的代码；

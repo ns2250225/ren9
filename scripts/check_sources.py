@@ -25,7 +25,7 @@ def probe(name: str, fn) -> dict:
 
 
 def body():
-    from providers import c500, clubelo, espn, football_data, sporttery, understat
+    from providers import c500, clubelo, espn, football_data, lottery_lab, sporttery, understat
 
     today = now().date()
 
@@ -63,9 +63,14 @@ def body():
         tab, _ = understat.league_xg("EPL", date(today.year, today.month, today.day), refresh=True)
         return f"{len(tab)} 支球队"
 
+    def ll():
+        st = lottery_lab.status()
+        return f"库中 {st['periods']} 期，最新开奖第 {st['latest_period']} 期（{st['latest_draw_date']}）"
+
     results = [
         probe("sporttery_zc（体彩网传统足彩赛单）", zc),
         probe("sporttery_zc（体彩网开奖与奖金）", zc_draw),
+        probe("lottery_lab（任九回测本地库）", ll),
         probe("sporttery_jc（竞彩足球赔率）", jc),
         probe("c500（500 彩票网任九平均欧赔）", c5),
         probe("espn（赛程/比分/积分榜）", es),
@@ -75,7 +80,8 @@ def body():
     ]
     out = {"checked_at": now_iso(), "results": results,
            "available": sum(r["available"] for r in results), "total": len(results),
-           "fallbacks": {"c500": "不可用时只用竞彩官方与 ESPN 的赔率（部分次级联赛比赛会没有赔率）",
+           "fallbacks": {"lottery_lab": "库缺失/期数不足时回测自动改用体彩官方接口（scripts/backtest.py）",
+                         "c500": "不可用时只用竞彩官方与 ESPN 的赔率（部分次级联赛比赛会没有赔率）",
                          "clubelo": "不可用时用历史赛果自算 Elo（仅同赛事内可比）",
                          "understat": "不可用时使用 football-data.co.uk 的 HxG/AxG 列"}}
     write_json(data_dir() / "cache" / "source_status.json", out)
