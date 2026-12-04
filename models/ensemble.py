@@ -83,6 +83,27 @@ def pool(model_probs: dict[str, dict], cfg: dict, reliability: dict[str, float] 
     return combine(model_probs, weights, cfg.get("temperature", 1.0))
 
 
+def with_min_model_share(weights: dict[str, float], proportions: dict[str, float], share: float) -> dict[str, float]:
+    """把市场之外的自建模型在总权重里的份额抬到不低于 share，内部按 proportions 分配，总权重不变。
+
+    回测学习到的权重里自建模型可能全是 0（有赔率时最终概率只由市场决定），EV 判断因此没有
+    独立于赔率的信息。share ≤ 0、权重里没有市场、或自建模型份额已达标时原样返回。
+    线性权重与对数线性指数都适用（后者抬高的是指数份额）。
+    """
+    if share <= 0 or weights.get("market") is None:
+        return dict(weights)
+    total = sum(max(w, 0.0) for w in weights.values())
+    own = total - max(weights["market"], 0.0)
+    if total <= 0 or own / total >= share:
+        return dict(weights)
+    props = {m: max(w, 0.0) for m, w in proportions.items() if m != "market" and m in weights}
+    s = sum(props.values())
+    if s <= 0:
+        return dict(weights)
+    target = share * total
+    return {**{m: target * w / s for m, w in props.items()}, "market": total - target}
+
+
 def fit_log_pool(samples: list[tuple[dict[str, dict], str]], models: list[str], max_exponent: float = 3.0) -> dict | None:
     """最小化 Log Loss，求对数线性池化的指数（非负）与胜/平偏置（负的偏置固定为 0）。
 

@@ -90,6 +90,23 @@ def test_package_skips_backup_and_temp_files(tmp_path, monkeypatch):
         package.collect()
 
 
+def test_package_requires_new_runtime_files_to_be_listed(tmp_path, monkeypatch):
+    """核心目录里出现 REQUIRED 没有列出的运行文件时，打包报错提示补全；其他目录的新文件不受影响。"""
+    sys.path.insert(0, str(ROOT))
+    import package
+
+    for rel in package.REQUIRED:
+        (tmp_path / rel).parent.mkdir(exist_ok=True)
+        (tmp_path / rel).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(package, "ROOT", tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "notes.md").write_text("x", encoding="utf-8")
+    assert sorted(package.collect()) == sorted([*package.REQUIRED, "docs/notes.md"])
+    (tmp_path / "ren9" / "new_module.py").write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit, match="ren9/new_module.py"):
+        package.collect()
+
+
 def test_no_platform_specific_dependencies():
     """核心代码不能 import 任何 Agent 平台的专属 SDK。"""
     banned = re.compile(r"^\s*(import|from)\s+(openclaw|hermes|codex|cursor|claude_code|anthropic|openai)\b", re.M)

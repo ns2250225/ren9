@@ -72,13 +72,26 @@ def history_eval_md() -> str:
         parts.append(f"**时间切分回测**（{', '.join(bt['leagues'])}；{bt['test_range'][0]} ~ {bt['test_range'][1]}；"
                      f"留出集 {bt['holdout']['ensemble']['n']} 场，训练数据始终早于被预测比赛）：")
         rows = []
-        for k in ("elo", "poisson", "dixon_coles", "market", "ensemble_initial", "ensemble_no_market", "ensemble"):
+        for k in ("elo", "poisson", "dixon_coles", "market", "ensemble_initial", "ensemble_no_market", "ensemble",
+                  "ensemble_default"):
             v = bt["holdout"].get(k)
             if v:
                 name = {"ensemble": "集成（回测学习）", "ensemble_initial": "集成（初始权重）",
-                        "ensemble_no_market": "集成（无赔率时）"}.get(k, MODEL_ZH.get(k, k))
+                        "ensemble_no_market": "集成（无赔率时）", "ensemble_default": "集成（默认配置）"}.get(k, MODEL_ZH.get(k, k))
                 rows.append([name, v["n"], pct(v["accuracy"], 1), v["brier"], v["log_loss"], v["rps"]])
         parts.append(table(["模型", "场数", "准确率", "Brier", "Log Loss", "RPS"], rows, "lrrrrr"))
+        check = bt.get("ev_check") or {}
+        if check.get("top_pick"):
+            names = {"strong_positive": "强正EV", "positive": "正EV", "neutral": "EV持平", "negative": "负EV", "unknown": "无EV"}
+            rows = [[names.get(k, k), v["n"], pct(v["model"], 1), pct(v["market"], 1) if v["market"] is not None else "—",
+                     pct(v["actual"], 1)] for k, v in check["top_pick"].items()]
+            if check.get("cold_pick"):
+                cp = check["cold_pick"]
+                rows.append(["防冷候选", cp["n"], pct(cp["model"], 1), pct(cp["market"], 1), pct(cp["actual"], 1)])
+            parts.append("EV 判断的回测检验（留出集，默认配置；防冷候选一行统计的是该结果本身）："
+                         "实际命中率接近模型概率，说明 EV 判断带来了赔率以外的信息；接近或低于市场概率，"
+                         "说明它只是模型与赔率的分歧。")
+            parts.append(table(["EV 判断", "场数", "模型概率", "市场概率", "实际命中"], rows, "lrrrr"))
         if bt.get("top_pick_buckets"):
             parts.append("首选概率区间的实际命中率（留出集，集成模型）：")
             parts.append(table(["概率区间", "场数", "平均预测", "实际命中"],
@@ -93,6 +106,13 @@ def history_eval_md() -> str:
                                        if v.get("compound_hits") is not None else "") + "）"
                                     for k, v in s["strategies"].items())
                          + "。模拟组合不是官方赛单，没有真实奖金，因此不计算 ROI。")
+            others = [(label, bt[key]) for label, key in (("不带 EV 规则", "ren9_simulation_without_ev"),
+                                                         ("自建模型份额 0（纯回测结果）", "ren9_simulation_learned"))
+                      if bt.get(key)]
+            if others:
+                parts.append("同样这批模拟赛单的对照（9 场全中次数）：" + "；".join(
+                    f"{label}：" + "、".join(f"{STRATEGY_ZH.get(k, k)} {v['hits']}" for k, v in o["strategies"].items())
+                    for label, o in others) + "。")
     else:
         parts.append("**时间切分回测**：尚未运行（`python scripts/backtest.py`）。当前集成权重为初始配置，未经回测校准。")
     return "\n\n".join(parts)
@@ -455,7 +475,7 @@ def build_jczq(st: dict) -> tuple[str, dict]:
         _alerts(st),
         "## 胜平负", table(["编号", "赛事", "开球(北京)", "主队", "客队", "胜", "平", "负", "官方赔率(胜/平/负)",
                          "模型首选", "首选EV", "风险"], rows, "lllllrrrlcrc"),
-        "> \"首选EV\"为模型首选结果相对市场去水概率的期望值：正 EV 表示模型比市场更看好该结果（越可能打出），"
+        "> \"首选EV\"为模型首选结果相对市场去水概率的期望值：正 EV 表示模型比市场更看好该结果，"
         "负 EV 建议双选防冷；JSON 里的 model_vs_odds 是按可买赔率（含水位）计算的期望值，仅供参考。",
         "## 让球胜平负", table(["编号", "对阵", "让球", "模型(胜/平/负)", "官方去水(胜/平/负)", "官方赔率"], hrows),
         "> 让球胜平负的模型概率 = 进球模型（Dixon-Coles / Poisson）的比分分布，按集成后的胜平负概率校准；"
@@ -536,7 +556,7 @@ def build_match(st: dict, seq: int) -> str:
         if ev.get("ev_odds"):
             ev_lines.append(f"- 含水位EV来源：{ev.get('odds_source') or '—'}；传统足彩任九奖金开奖后按奖池浮动，含水位EV只作参考")
         ev_lines += ["", "> EV = 模型概率相对市场赔率的偏差：公平EV = 模型概率 / 市场去水概率 − 1（剔除各机构水位，判断用它）；"
-                     "含水位EV = 模型概率 × 可买赔率 − 1。正 EV 表示模型比市场更看好该结果（越可能打出），"
+                     "含水位EV = 模型概率 × 可买赔率 − 1。正 EV 表示模型比市场更看好该结果，"
                      "负 EV 的首选建议双选防冷；EV 为模型估计，不构成价值保证。"]
         ev_section = "\n".join(ev_lines)
     else:

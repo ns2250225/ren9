@@ -18,6 +18,22 @@ def _set_settings(monkeypatch, **ev_overrides):
     monkeypatch.setitem(common._CONFIG_CACHE, str(common.CONFIG_DIR / "settings.yaml"), cfg)
 
 
+def _set_model_weights(monkeypatch, learned: dict | None = None, **ensemble_overrides):
+    """在测试里临时改 model_weights.yaml 的 ensemble 段，并可注入一份回测学习结果（不动磁盘文件）。"""
+    from ren9 import common
+
+    cfg = common.load_yaml("model_weights.yaml")
+    cfg["ensemble"].update(ensemble_overrides)
+    cfg["ensemble"]["learned"] = learned
+    monkeypatch.setitem(common._CONFIG_CACHE, str(common.CONFIG_DIR / "model_weights.yaml"), cfg)
+
+
+# 回测学到的结果：有赔率时自建模型指数为 0（最终概率只由市场决定），无赔率时只用自建模型
+LEARNED = {"method": "log_linear", "weights": {"elo": 0.0, "poisson": 0.0, "dixon_coles": 0.0, "market": 1.093},
+           "bias": {"win": 0.0, "draw": 0.08, "loss": 0.0}, "samples": 14680, "source": "test",
+           "no_market": {"weights": {"elo": 0.8, "poisson": 0.12, "dixon_coles": 0.08}, "bias": None}}
+
+
 # ---------- 计算与判断 ----------
 
 def test_ev_math_fair_and_with_margin():
@@ -114,6 +130,53 @@ def test_predict_without_market_marks_ev_unknown():
 def test_predict_without_any_model_has_no_ev():
     r = predict.predict_match(make_schedule()["matches"][0], None, None, True)
     assert r["status"] == "no_prediction" and "ev" not in r
+
+
+def test_min_model_share_puts_self_built_models_back_into_matches_with_odds(monkeypatch):
+    """回测学习结果里自建模型指数为 0 时 EV 几乎为 0；min_model_share 抬高份额后，EV 反映自建模型与赔率的分歧。"""
+    od = {"market": {"fair_probability": {"home": 0.5038, "draw": 0.2741, "away": 0.2221},
+                     "sources_used": ["sporttery_jc_had"]}, "sources": []}
+    _set_model_weights(monkeypatch, LEARNED, min_model_share=0.0)
+    pure = predict.predict_match(make_schedule()["matches"][0], TD_ELO, od, True)
+    assert pure["weights_used"] == {"market": 1.0} and abs(pure["ev"]["top_ev"]) < 0.01
+    assert "min_model_share" not in pure["ensemble_weights_source"]
+
+    _set_model_weights(monkeypatch, LEARNED, min_model_share=0.5)
+    cfg = predict.ensemble_config()
+    assert sum(cfg["weights"].values()) == pytest.approx(1.093)            # 总指数不变
+    assert cfg["weights"]["market"] == pytest.approx(0.5465)
+    assert cfg["weights"]["elo"] == pytest.approx(0.5465 * 0.8)            # 内部按无赔率时学到的比例分配
+    assert cfg["no_market"] == LEARNED["no_market"]                        # 无赔率的参数不受影响
+    mixed = predict.predict_match(make_schedule()["matches"][0], TD_ELO, od, True)
+    assert mixed["weights_used"]["elo"] > 0.4 and mixed["ev"]["top_ev"] > 0.05
+    assert "min_model_share" in mixed["ensemble_weights_source"]
+
+
+def test_min_model_share_does_not_change_matches_without_odds(monkeypatch):
+    outs = []
+    for share in (0.0, 0.5):
+        _set_model_weights(monkeypatch, LEARNED, min_model_share=share)
+        outs.append(predict.predict_match(make_schedule()["matches"][0], TD_ELO, {"sources": []}, True))
+    assert outs[0]["probabilities"] == outs[1]["probabilities"]
+    assert outs[1]["weights_used"] == {"elo": 1.0}            # 仍用无赔率时回测学习的那套参数
+
+
+def test_history_eval_shows_ev_check_and_simulation_comparisons():
+    """报告的历史评估摘要有默认配置一行、EV 检验表和对照模拟；解读只给判断标准，不写死结论。"""
+    from ren9 import report
+    from ren9.common import data_dir, write_json
+
+    m = {"n": 10, "accuracy": 0.5, "brier": 0.6, "log_loss": 1.0, "rps": 0.2}
+    sim = {"coupons": 2, "strategies": {"balanced": {"hits": 1, "avg_bets": 24.0, "avg_tickets": 4.0, "compound_hits": 1}}}
+    write_json(data_dir() / "history" / "backtest_summary.json", {
+        "leagues": ["E0"], "test_range": ["2025-01-01", "2026-01-01"], "holdout": {"ensemble": m, "ensemble_default": m},
+        "ev_check": {"matches": 10, "top_pick": {"negative": {"n": 10, "model": 0.49, "market": 0.51, "actual": 0.52}},
+                     "cold_pick": {"n": 4, "model": 0.24, "market": 0.22, "actual": 0.22}},
+        "ren9_simulation": sim, "ren9_simulation_without_ev": sim})
+    md = report.history_eval_md()
+    assert "集成（默认配置）" in md and "EV 判断的回测检验" in md
+    assert "| 负EV | 10 | 49.0% | 51.0% | 52.0% |" in md and "| 防冷候选 | 4 | 24.0% | 22.0% | 22.0% |" in md
+    assert "不带 EV 规则：均衡 1" in md and "自建模型份额 0" not in md          # 没有跑过的对照不出现
 
 
 # ---------- 优化器防冷 ----------

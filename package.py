@@ -2,7 +2,9 @@
 """把 Skill 打包成上传用的 zip：只包含 根目录/二级目录/文件 两级结构。
 
 运行时数据（data/）、缓存、虚拟环境、备份/临时文件等不进包；data/ 会在首次运行时自动创建。
-打包前会检查 REQUIRED 里的核心文件是否齐全，缺任何一个都直接报错，不生成残缺的包。
+打包前会检查 REQUIRED 里的核心文件是否齐全，缺任何一个都直接报错，不生成残缺的包；
+ren9 / models / providers / scripts / skills 里的运行文件也必须列进 REQUIRED（新增模块或脚本后
+同样会提示补全），清单不会悄悄失去保护。
 回测学习到的参数（config/model_weights.learned.yaml）存在时会随包发布，安装后不用重新回测；
 不存在时只给出提示——那样安装后用的是初始权重，需要先运行 scripts/backtest.py。
 
@@ -47,6 +49,7 @@ REQUIRED = (
     "skills/ren9-optimizer.md", "skills/ren9-review.md",
 )
 LEARNED = "config/model_weights.learned.yaml"      # 回测学习到的集成参数：有则随包发布
+CORE_DIRS = {"ren9": ".py", "models": ".py", "providers": ".py", "scripts": ".py", "skills": ".md"}   # 目录 → 必须列入 REQUIRED 的文件类型
 MAX_DEPTH = 1          # 相对路径里最多一个 "/"：根目录/二级目录/文件
 
 
@@ -66,6 +69,10 @@ def collect() -> list[str]:
     absent = [f for f in REQUIRED if f not in files]
     if absent:
         raise SystemExit("缺少核心文件，停止打包：\n  " + "\n  ".join(absent))
+    unlisted = sorted(f for f in files if f.count("/") == 1 and f not in REQUIRED
+                      and f.endswith(CORE_DIRS.get(f.split("/")[0], "\0")))
+    if unlisted:
+        raise SystemExit("以下运行文件还没有列进核心清单 REQUIRED，请先补全再打包：\n  " + "\n  ".join(unlisted))
     return files
 
 

@@ -1,6 +1,8 @@
 """预测引擎：Elo + Poisson + Dixon-Coles + 市场去水概率 → 集成概率。
 
-回测表明赛前市场概率是最准的单一输入，自建模型只在没有赔率的比赛里起决定作用；
+回测表明赛前市场概率是最准的单一输入：纯按回测拟合时，有赔率的比赛里自建模型的权重是 0，
+最终概率只由市场赔率决定。为了让 EV 判断有独立于赔率的信息，有赔率的比赛按 ensemble.min_model_share
+给自建模型保留最低份额（见 config/model_weights.yaml；代价是准确率下降，见 README 的回测结果）。
 集成参数（见 models/ensemble.py）由回测拟合，有赔率 / 无赔率的比赛各用一套。
 
 所有概率均由这里的 Python 计算得出；任何模型缺少输入时直接不参与集成（权重重新归一化），
@@ -21,19 +23,30 @@ from ren9.common import OUTCOMES, data_sources, model_weights, now_iso, rnd, set
 _fit_memo: dict[tuple, dict] = {}
 
 
-def ensemble_config() -> dict:
-    """返回集成配置 {method, weights, temperature, bias, no_market, source}。存在回测学习结果且启用时优先使用。"""
+def ensemble_config(learned: dict | None = None) -> dict:
+    """返回集成配置 {method, weights, temperature, bias, no_market, source}。存在回测学习结果且启用时优先使用。
+
+    learned 缺省读取配置里的学习结果，回测评估时可以传入刚拟合出的一份。
+    有赔率的比赛按 ensemble.min_model_share 抬高自建模型的份额（内部比例取无赔率时学到的权重，
+    没有则取 initial）；没有赔率的比赛不受影响，仍用回测学习的那套参数。
+    """
     mw = model_weights()
     ens = mw.get("ensemble", {})
-    learned = ens.get("learned")
+    initial = ens.get("initial", {})
+    learned = ens.get("learned") if learned is None else learned
+    share = float(ens.get("min_model_share", 0.0) or 0.0)
     if ens.get("use_learned", True) and learned and learned.get("weights"):
+        weights = ensemble.with_min_model_share(dict(learned["weights"]),
+                                                (learned.get("no_market") or {}).get("weights") or initial, share)
+        source = f"回测学习（{learned.get('source', 'backtest')}，样本 {learned.get('samples')}，{learned.get('fitted_at')}）"
+        if weights != learned["weights"]:
+            source += f"，自建模型份额已抬到 {share:.0%}（min_model_share）"
         return {
-            "method": learned.get("method", "linear"), "weights": dict(learned["weights"]),
+            "method": learned.get("method", "linear"), "weights": weights,
             "temperature": float(learned.get("temperature", 1.0)), "bias": learned.get("bias"),
-            "no_market": learned.get("no_market"),
-            "source": f"回测学习（{learned.get('source', 'backtest')}，样本 {learned.get('samples')}，{learned.get('fitted_at')}）",
+            "no_market": learned.get("no_market"), "source": source,
         }
-    return {"method": "linear", "weights": dict(ens.get("initial", {})),
+    return {"method": "linear", "weights": ensemble.with_min_model_share(dict(initial), initial, share),
             "temperature": float(mw.get("calibration", {}).get("temperature", 1.0)), "bias": None,
             "no_market": None, "source": "初始配置（尚未回测校准）"}
 

@@ -6,50 +6,49 @@ ensemble:
     dixon_coles: 0.0
     market: 1.093
   bias:
-    win: -0.0022
+    win: -0.001
     draw: 0.0839
     loss: 0.0
-  log_loss: 0.9891
-  samples: 14680
+  log_loss: 0.9889
+  samples: 14784
   no_market:
     weights:
-      elo: 0.7926
-      poisson: 0.2509
-      dixon_coles: 0.1494
+      elo: 0.7935
+      poisson: 0.2453
+      dixon_coles: 0.1525
     bias:
-      win: -0.0172
-      draw: 0.1207
+      win: -0.015
+      draw: 0.0993
       loss: 0.0
-    log_loss: 1.0055
-  fitted_at: '2026-11-27T14:12:14+08:00'
+    log_loss: 1.0054
+  fitted_at: '2026-12-04T12:49:51+08:00'
   source: backtest:E0,E1,E2,D1,D2,I1,I2,SP1,SP2,F1,F2,N1,P1,B1,T1,SC0
 elo_draw_nu: 0.76
 selector:
   weights:
-    probability: 0.5388
+    probability: 0.5284
     agreement: 0.0
     data_quality: 0.15
-    risk: 0.3112
-  samples: 14680
+    risk: 0.3216
+  samples: 14784
 form_adjust:
   form_coef: 0.0
-  motivation_coef: 0.0
-  fit_log_loss_before: 0.98914
-  fit_log_loss_after: 0.98912
-  samples: 14680
+  motivation_coef: 0.086
+  fit_log_loss_before: 0.99074
+  fit_log_loss_after: 0.99067
+  samples: 14784
   holdout_before:
-    n: 9787
-    accuracy: 0.5166
-    brier: 0.5906
-    log_loss: 0.9899
-    rps: 0.2017
+    n: 9856
+    accuracy: 0.5134
+    brier: 0.5926
+    log_loss: 0.9928
+    rps: 0.2025
   holdout_after:
-    n: 9787
-    accuracy: 0.5166
-    brier: 0.5906
-    log_loss: 0.9899
-    rps: 0.2017
-  improves_holdout: false
-  note: 留出集 Log Loss 未改善，系数置 0（状态/战意只进入风险因子，不修正概率）
-  fitted_at: '2026-11-27T14:12:14+08:00'
+    n: 9856
+    accuracy: 0.5144
+    brier: 0.5925
+    log_loss: 0.9927
+    rps: 0.2025
+  improves_holdout: true
+  fitted_at: '2026-12-04T12:49:51+08:00'
   source: backtest:E0,E1,E2,D1,D2,I1,I2,SP1,SP2,F1,F2,N1,P1,B1,T1,SC0

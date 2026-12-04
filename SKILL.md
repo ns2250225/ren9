@@ -127,9 +127,10 @@ python scripts/generate_report.py --date today --period 26169
 3. **概率不是保证**：`probabilities` 是模型估计；`model_confidence` 是模型一致性指标，
    不是命中概率，两者要分开说；`hit_probability` 是假设各场独立的估计值。
 4. **EV 的含义与用法**：EV 是模型概率相对市场赔率的偏差（公平EV = 模型概率 / 市场去水概率 − 1，
-   剔除了机构水位）。首选 EV 为正或越高，说明模型比市场越看好该结果、越可能打出，倾向单选；
+   剔除了机构水位）。首选 EV 为正或越高，说明模型比市场越看好该结果，按规则倾向单选；
    首选 EV 为负（低于 `ev.negative` 阈值）说明市场比模型更不看好首选，该场应双选防冷，
-   双选优先包住 EV 最高的防冷候选（报告 `cold_pick`）。注意：EV 是模型估计，正 EV 不保证打出；
+   双选优先包住 EV 最高的防冷候选（报告 `cold_pick`）。注意：EV 是模型估计，回测没有证实被标为正 EV 的
+   结果更常打出（见报告"模型说明与历史评估"里的 EV 检验），转述时不要说成"更可能打出"或"必出"；
    含水位EV（按可买赔率计算）普遍为负属正常——水位成本所致，任九奖金开奖后按奖池浮动，
    不要把含水位 EV 当作判断依据；没有赔率的比赛无法计算 EV（显示 —），不要编造。
 5. **多选的代价**：说明双选/全选提高覆盖率的同时成本同比例增加，不代表提高最终收益。
@@ -149,7 +150,7 @@ python scripts/generate_report.py --date today --period 26169
 - 可选 MCP 模式：`python mcp_server.py`（需要 `pip install mcp`），暴露 `get_ren9_schedule`、
   `get_match_data`、`get_odds`、`predict_match`、`analyze_risk`、`select_nine_matches`、
   `optimize_bet`、`generate_report`、`review_predictions`。不支持 MCP 的 Agent 用上面的 CLI 即可，功能相同。
-- 配置：`config/settings.yaml`（策略预算、缓存、EV 阈值）、`config/model_weights.yaml`（模型权重）、
-  `config/data_sources.yaml`（数据源与赛事映射）、`config/team_aliases.yaml`（球队中英文名）。
+- 配置：`config/settings.yaml`（策略预算、缓存、EV 阈值）、`config/model_weights.yaml`（模型权重，含自建模型
+  最低份额 `min_model_share`）、`config/data_sources.yaml`（数据源与赛事映射）、`config/team_aliases.yaml`（球队中英文名）。
 - 模型权重校准：`python scripts/backtest.py`（时间切分回测，自动学习集成权重）。
 - 更多说明见 [README.md](README.md)。

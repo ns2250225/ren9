@@ -42,8 +42,10 @@ python ../scripts/backtest.py
 
 初始权重 `elo 0.15 / poisson 0.20 / dixon_coles 0.35 / market 0.30`（线性池化，`config/model_weights.yaml`）。
 运行 `backtest.py` 后改用回测学习到的参数（写入 `config/model_weights.learned.yaml`）：
-**有赔率的比赛和没有赔率的比赛各拟合一套**。回测结果是赛前市场概率最准，有赔率时集成基本等于
-校准后的市场概率（指数约 1.09，略微锐化，平局略上调）；没有赔率时用 Elo / Poisson / Dixon-Coles。
+**有赔率的比赛和没有赔率的比赛各拟合一套**。回测结果是赛前市场概率最准：纯按回测拟合时，有赔率的比赛里
+自建模型的指数是 0，集成等于校准后的市场概率（指数约 1.09，略微锐化，平局略上调）；没有赔率时用
+Elo / Poisson / Dixon-Coles。为了让 EV 判断有独立于赔率的信息，有赔率时按 `ensemble.min_model_share`
+（默认 30%）给自建模型保留最低份额，内部按无赔率时学到的比例分配；设为 0 即完全按回测结果。
 历史样本少的球队（如洲际赛事）对应模型自动降权。
 
 ## 输出（每场）
@@ -58,7 +60,7 @@ python ../scripts/backtest.py
     "ev_odds": {"win": 0.12, "draw": -0.18, "loss": -0.31},
     "odds_source": "竞彩官方胜平负",
     "top_pick": "win", "top_ev": 0.14,
-    "verdict": "strong_positive", "verdict_zh": "强正EV（+14.0%），市场明显低估，越可能打出，倾向单选",
+    "verdict": "strong_positive", "verdict_zh": "强正EV（+14.0%），模型明显高于市场共识，倾向单选",
     "cold_pick": null
   },
   "model_confidence": 0.72,
@@ -75,9 +77,10 @@ python ../scripts/backtest.py
 - `probabilities` 三项之和恒为 1（主队视角：win=主胜）。
 - `ev` 是期望值：`ev_fair` = 模型概率 / 市场去水概率 − 1（剔除机构水位，判断用它）；
   `ev_odds` = 模型概率 × 可买赔率 − 1（优先官方赔率，含水位，只作参考）。
-  首选 EV 为正或越高 → 模型比市场越看好、越可能打出，倾向单选；首选 EV 为负 → 建议双选防冷，
+  首选 EV 为正或越高 → 模型比市场越看好，倾向单选；首选 EV 为负 → 建议双选防冷，
   双选优先包住 `cold_pick`（EV ≥ cold_min 的非首选结果）。没有市场赔率时 `verdict: "unknown"`，
-  不虚构 EV。阈值在 `config/settings.yaml` 的 `ev`。
+  不虚构 EV。阈值在 `config/settings.yaml` 的 `ev`。EV 是模型与赔率的分歧：回测检验里被标为正 EV 的首选，
+  实际命中率并没有高于市场赔率的估计（见 `backtest.py` 输出的 `ev_check`），不要把它转述成"更可能打出"。
 - `model_confidence`：模型一致性 + 模型覆盖度 + 结果明确度的组合指标，**不是命中概率**，要和概率分开展示。
 - `data_quality`：0–1，赛单、球队对应、历史样本、赔率、Elo、积分榜、近况、开球时间、首发的加权完整度。
 - `handicap`：让球胜平负（竞彩扩展），模型概率来自比分矩阵。
@@ -85,9 +88,12 @@ python ../scripts/backtest.py
 ## 回测输出要点
 
 `backtest.py` 对每个联赛按周滚动拟合，输出留出集上各模型与集成的
-Accuracy / Brier / Log Loss / RPS、校准分箱、不同概率区间的实际命中率、任九组合模拟命中情况。
+Accuracy / Brier / Log Loss / RPS、校准分箱、不同概率区间的实际命中率、EV 判断的检验（`ev_check`：
+各判断档的模型概率、市场概率与实际命中率）、任九组合模拟命中情况（各场带 EV，与优化器的实际用法一致）。
+默认配置（回测学习 + 自建模型最低份额）与纯回测结果不同时，两者分别评估，校准与模拟按默认配置计算；
+回测同时给出"不带 EV 规则"和"纯回测结果"两种对照的任九模拟（`ren9_simulation_without_ev`、`ren9_simulation_learned`）。
 防泄漏措施：模型只用被预测比赛之前的数据；市场概率只用赛前赔率（非收盘）；
-集成参数在时间更早的 60% 上拟合、更晚的 40% 上评估。默认 16 个欧洲联赛 × 6 个赛季，约 3 分钟。结果存 `data/history/backtest_summary.json`。
+集成参数在时间更早的 60% 上拟合、更晚的 40% 上评估。默认 16 个欧洲联赛 × 6 个赛季，约 9 分钟。结果存 `data/history/backtest_summary.json`。
 
 ## 规则与错误处理
 

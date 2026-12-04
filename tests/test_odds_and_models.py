@@ -9,7 +9,7 @@ from conftest import synthetic_league
 from models import elo, ensemble, metrics
 from models.dixon_coles import DixonColesModel
 from models.poisson import PoissonModel, calibrate_matrix, handicap_probs, outcome_probs, score_matrix
-from ren9 import odds
+from ren9 import backtest, odds
 
 REF = date(2026, 11, 2)
 
@@ -336,3 +336,49 @@ def test_fit_log_pool_puts_the_exponent_on_the_informative_model():
     assert fit["method"] == "log_linear"
     assert 0.7 < fit["weights"]["good"] < 1.3 and fit["weights"]["noise"] < 0.15
     assert ensemble.fit_log_pool(samples[:50], ["good", "noise"]) is None      # 样本太少不拟合
+
+
+def test_with_min_model_share_lifts_self_built_models_and_keeps_total():
+    learned = {"elo": 0.0, "poisson": 0.0, "dixon_coles": 0.0, "market": 1.093}
+    props = {"elo": 0.8, "poisson": 0.12, "dixon_coles": 0.08}
+    lifted = ensemble.with_min_model_share(learned, props, 0.5)
+    assert sum(lifted.values()) == pytest.approx(1.093)                 # 总指数（锐度）不变
+    assert lifted["market"] == pytest.approx(0.5465)                    # 市场与自建模型各占一半
+    assert sum(lifted[m] for m in props) == pytest.approx(0.5465)
+    assert lifted["elo"] > lifted["poisson"] > lifted["dixon_coles"]    # 内部按 proportions 分配
+    # 份额已达标、share = 0、权重里没有市场时原样返回
+    assert ensemble.with_min_model_share(learned, props, 0.0) == learned
+    assert ensemble.with_min_model_share({"elo": 0.7, "market": 0.3}, props, 0.5) == {"elo": 0.7, "market": 0.3}
+    assert ensemble.with_min_model_share({"elo": 1.0}, props, 0.5) == {"elo": 1.0}
+
+
+def test_min_model_share_puts_the_probability_between_market_and_model():
+    market = {"win": 0.60, "draw": 0.25, "loss": 0.15}
+    own = {"win": 0.40, "draw": 0.30, "loss": 0.30}
+    cfg = {"method": "log_linear", "weights": {"elo": 0.0, "market": 1.093}, "bias": None}
+    pure = ensemble.pool({"market": market, "elo": own}, cfg)["probabilities"]
+    cfg["weights"] = ensemble.with_min_model_share(cfg["weights"], {"elo": 1.0}, 0.5)
+    mixed = ensemble.pool({"market": market, "elo": own}, cfg)["probabilities"]
+    assert pure["win"] > mixed["win"] > own["win"]
+
+
+def test_check_ev_compares_model_market_and_actual_rates():
+    market = {"win": 0.5, "draw": 0.3, "loss": 0.2}
+    records = [{"probs": {"market": market}, "outcome": o} for o in ("win", "win", "draw", "loss")]
+    r = backtest.check_ev(records, [{"win": 0.6, "draw": 0.25, "loss": 0.15}] * 4)    # 模型比市场更看好主胜
+    top = r["top_pick"]["strong_positive"]
+    assert r["matches"] == 4
+    assert (top["n"], top["model"], top["market"], top["actual"]) == (4, 0.6, 0.5, 0.5)   # 实际命中率低于两者
+    assert r["cold_pick"] is None                                       # 非首选结果的 EV 都为负
+
+
+def test_simulate_ren9_carries_ev_into_the_optimizer():
+    """模拟里各场带 EV（与运行时一致），没有赔率的场次记为无法计算 EV。"""
+    probs = {"win": 0.5, "draw": 0.3, "loss": 0.2}
+    records = [{"date": "2026-11-01", "home": f"H{i}", "away": f"A{i}", "outcome": "win",
+                "probs": {"market": probs} if i % 2 else {}} for i in range(28)]
+    sim = backtest.simulate_ren9(records, [probs] * 28, {"probability": 0.4, "agreement": 0.2, "risk": 0.25})
+    assert sim["coupons"] == 2 and set(sim["strategies"]) == {"conservative", "balanced", "aggressive"}
+    plain = backtest.simulate_ren9(records, [probs] * 28, {"probability": 0.4, "agreement": 0.2, "risk": 0.25},
+                                   with_ev=False)                       # 不带 EV 的对照：模型概率等于市场概率时两者相同
+    assert plain["strategies"] == sim["strategies"]

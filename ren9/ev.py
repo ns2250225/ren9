@@ -7,7 +7,7 @@
              传统足彩任九奖金开奖后按奖池浮动，该值只作参考。
 
 判断规则（阈值可在配置中调整）：
-    首选公平EV ≥ strong_positive → 强正EV：市场明显低估首选，越可能打出，倾向单选；
+    首选公平EV ≥ strong_positive → 强正EV：模型明显高于市场共识，倾向单选；
     首选公平EV > 0              → 正EV：模型高于市场共识，可以单选；
     首选公平EV < negative       → 负EV：市场比模型更不看好首选，建议双选防冷；
     非首选结果的公平EV ≥ cold_min → 该结果为防冷候选，双选时应优先包住它。
@@ -50,7 +50,7 @@ def _pick_odds_source(sources: list) -> dict | None:
 
 def _verdict(ev_top: float, cfg: dict) -> tuple[str, str]:
     if ev_top >= cfg["strong_positive"]:
-        return "strong_positive", f"强正EV（{ev_top:+.1%}），市场明显低估，越可能打出，倾向单选"
+        return "strong_positive", f"强正EV（{ev_top:+.1%}），模型明显高于市场共识，倾向单选"
     if ev_top > cfg["positive"]:
         return "positive", f"正EV（{ev_top:+.1%}），模型高于市场共识，可以单选"
     if ev_top >= cfg["negative"]:
