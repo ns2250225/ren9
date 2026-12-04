@@ -3,6 +3,10 @@
 对每个联赛按周滚动：只用该周之前的比赛拟合模型，预测该周比赛；市场概率只用赛前赔率
 （非收盘赔率）。全部预测按时间排序后，前 60% 用于拟合集成参数（对数线性池化的指数与偏置，
 有赔率 / 无赔率各一套），后 40% 作为留出集评估。任何时候训练数据都严格早于被预测的比赛，避免数据泄漏。
+
+任九组合的命中模拟不按"每 14 场拼一组"虚构赛单，而是用真实期次：取官方最近 100 期
+14 场赛单与赛果，可回放的场次用同一套 walk-forward 概率组票、按官方奖金结算 ROI
+（见 ren9/periods.py；集成参数的拟合区间完全早于期次回测范围，同样无泄漏）。
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from models import ensemble, metrics
 from models.dixon_coles import DixonColesModel
 from models.poisson import PoissonModel
 from ren9 import ev as ev_mod
-from ren9 import form, optimizer, predict
+from ren9 import form, periods as period_sim, predict
 from ren9.common import data_dir, load_yaml, model_weights, now_iso, save_learned, settings, write_json
 from ren9.odds import analyze
 from ren9.risk import closeness
@@ -31,16 +35,25 @@ def _season_start(ref: date) -> int:
     return ref.year if ref.month >= 7 else ref.year - 1
 
 
-def load_league(code: str, ref: date, seasons: int) -> list[dict]:
+def load_league(comp: dict, ref: date, seasons: int) -> list[dict]:
+    """comp 为 competitions 配置项：fd 主联赛逐赛季下载；fd_extra（日职/美职/北欧等）为 /new/ 单文件。"""
     rows = []
-    start = _season_start(ref)
-    for i in range(seasons):
-        y = start - i
+    if comp.get("fd"):
+        start = _season_start(ref)
+        for i in range(seasons):
+            y = start - i
+            try:
+                r, _ = football_data.league_season(comp["fd"], f"{y % 100:02d}{(y + 1) % 100:02d}", current=(i == 0))
+            except ProviderError:
+                continue
+            rows.extend(r)
+    elif comp.get("fd_extra"):
         try:
-            r, _ = football_data.league_season(code, f"{y % 100:02d}{(y + 1) % 100:02d}", current=(i == 0))
+            r, _ = football_data.league_extra(comp["fd_extra"])
+            cutoff = date(ref.year - seasons, ref.month, 1).isoformat()
+            rows.extend(x for x in r if x["date"] >= cutoff)
         except ProviderError:
-            continue
-        rows.extend(r)
+            pass
     return sorted((r for r in rows if r["date"] < ref.isoformat()), key=lambda r: r["date"])
 
 
@@ -183,56 +196,6 @@ def _fair(market: dict) -> dict:
     return {"fair_probability": {"home": market["win"], "draw": market["draw"], "away": market["loss"]}}
 
 
-def simulate_ren9(records: list[dict], final_probs: list[dict], sel_weights: dict, with_ev: bool = True) -> dict:
-    """把留出集按时间每 14 场组成一组，模拟 14 选 9 + 组合优化的命中情况。
-
-    每个策略同时统计正式方案（可能是多票组合）与"同样预算只买一张复式"的命中次数，便于对照。
-    各场带上期望值 EV（与运行时相同），优化器的 EV 防冷规则才会按实际方式参与；with_ev=False 时不带，
-    用于对照 EV 规则的影响。
-    """
-    coupons = len(records) // 14
-    res = {s: {"hits": 0, "bets": 0, "tickets": 0, "est": 0.0, "compound_hits": 0, "compound_bets": 0}
-           for s in ("conservative", "balanced", "aggressive")}
-    evs = [ev_mod.compute(p, _fair(r["probs"]["market"]) if "market" in r["probs"] else None, [])
-           if with_ev else None for p, r in zip(final_probs, records)]
-    for c in range(coupons):
-        chunk = list(range(c * 14, c * 14 + 14))
-        scored = []
-        for idx in chunk:
-            p = final_probs[idx]
-            agr = ensemble.agreement(records[idx]["probs"])
-            score = (sel_weights["probability"] * probability_score(p)
-                     + sel_weights["agreement"] * (0.5 if agr is None else agr)
-                     - sel_weights["risk"] * closeness(p))
-            scored.append((score, idx))
-        chosen = sorted(idx for _, idx in sorted(scored, reverse=True)[:9])
-        matches = [{"seq": k + 1, "home_team": records[idx]["home"], "away_team": records[idx]["away"],
-                    "probabilities": final_probs[idx], "market": records[idx]["probs"].get("market"),
-                    "ev": evs[idx]}
-                   for k, idx in enumerate(chosen)]
-        for s in res:
-            plan = optimizer.optimize(matches, s)
-            hit = any(all(records[idx]["outcome"] in sel["picks"] for idx, sel in zip(chosen, t["selections"]))
-                      for t in plan["tickets"])
-            res[s]["hits"] += 1 if hit else 0
-            res[s]["bets"] += plan["bet_count"]
-            res[s]["tickets"] += len(plan["tickets"])
-            res[s]["est"] += plan["hit_probability"]
-            single = plan if plan["mode"] == "compound" else optimizer.optimize(matches, s, max_tickets=1)
-            res[s]["compound_hits"] += all(records[idx]["outcome"] in sel["picks"]
-                                           for idx, sel in zip(chosen, single["selections"]))
-            res[s]["compound_bets"] += single["bet_count"]
-    n = coupons or 1
-    return {"coupons": coupons,
-            "strategies": {s: {"hits": v["hits"], "hit_rate": round(v["hits"] / n, 4),
-                               "estimated_hit_rate": round(v["est"] / n, 4),
-                               "avg_bets": v["bets"] / n, "avg_tickets": round(v["tickets"] / n, 2),
-                               "compound_hits": v["compound_hits"],
-                               "compound_hit_rate": round(v["compound_hits"] / n, 4),
-                               "compound_avg_bets": v["compound_bets"] / n}
-                           for s, v in res.items()}}
-
-
 def check_ev(records: list[dict], final_probs: list[dict]) -> dict:
     """留出集上检验 EV 判断：同一判断档的首选结果，模型概率、市场概率、实际命中率各是多少。
 
@@ -268,13 +231,30 @@ DEFAULT_LEAGUES = ("E0", "E1", "E2", "D1", "D2", "I1", "I2", "SP1", "SP2", "F1",
 
 
 def run(leagues: list[str] | None = None, ref: date | None = None, seasons: int = 6, step_days: int = 7,
-        apply: bool = True) -> dict:
+        apply: bool = True, periods: int = 100, refresh: bool = False) -> dict:
     ref = ref or date.today()
-    leagues = leagues or list(DEFAULT_LEAGUES)
     records: list[dict] = []
     used = []
-    for code in leagues:
-        rows = load_league(code, ref, seasons)
+    index: dict[tuple, dict] = {}          # (联赛, date, home, away) → walk-forward 记录（供期次回测查询）
+    rows_by_league: dict[str, list[dict]] = {}
+
+    # 真实任九期次：官方历史开奖（14 场赛单 + 赛果 + 奖金）；涉及的联赛并入回测范围
+    draws, period_error = [], None
+    if periods > 0:
+        try:
+            draws = period_sim.fetch(periods, refresh=refresh)
+        except ProviderError as exc:
+            period_error = f"官方历史期次获取失败，跳过任九期次回测：{exc}"
+    comps = [{"fd": c} for c in (leagues or list(DEFAULT_LEAGUES))]
+    if draws:
+        known = {c.get("fd") for c in comps}
+        for c in period_sim.league_comps(draws):
+            if (c.get("fd") or c.get("fd_extra")) not in known:
+                comps.append(c)
+                known.add(c.get("fd") or c.get("fd_extra"))
+    for comp in comps:
+        code = comp.get("fd") or comp.get("fd_extra")
+        rows = load_league(comp, ref, seasons)
         if len(rows) < 300:
             continue
         # 最早的一个赛季只做预热，之后的比赛才作为被预测对象
@@ -284,9 +264,11 @@ def run(leagues: list[str] | None = None, ref: date | None = None, seasons: int 
         for r in recs:
             r["league"] = code
             r.update(feats.get((r["date"], r["home"], r["away"]), {}))
-        records.extend(recs)
+            if all(m in r["probs"] for m in ("elo", "poisson", "dixon_coles")):
+                index[(code, r["date"], r["home"], r["away"])] = r
+        records.extend(r for r in recs if all(m in r["probs"] for m in MODELS))
+        rows_by_league[code] = rows
         used.append(code)
-    records = [r for r in records if all(m in r["probs"] for m in MODELS)]
     records.sort(key=lambda r: r["date"])
     if len(records) < 200:
         return {"status": "insufficient", "samples": len(records),
@@ -322,8 +304,6 @@ def run(leagues: list[str] | None = None, ref: date | None = None, seasons: int 
     else:
         pairs = [(pool_probs(r, init_cfg), r["outcome"]) for r in hold]
         holdout["ensemble"] = holdout["ensemble_initial"]
-
-    learned_probs = [p for p, _ in pairs]           # 纯回测结果（不抬自建模型份额）的概率
 
     # 运行时的默认配置 = 回测学习的结果 + 自建模型份额下限（ensemble.min_model_share，见 predict.ensemble_config）。
     # 两者不同时，留出集的校准、首选概率区间、EV 检验与任九模拟都改按默认配置计算，与实际推荐口径一致。
@@ -375,23 +355,29 @@ def run(leagues: list[str] | None = None, ref: date | None = None, seasons: int 
         "ece": metrics.expected_calibration_error(pairs),
         "top_pick_buckets": metrics.top_pick_buckets(pairs),
         "ev_check": check_ev(hold, [p for p, _ in pairs]),
-        "ren9_simulation": simulate_ren9(hold, [p for p, _ in pairs], sel_w),
         "leakage_controls": [
             "模型只用被预测比赛所在周之前的比赛拟合",
             "市场概率使用赛前赔率（非收盘赔率）",
             "Elo 在每周比赛全部预测完之后才更新",
             "集成参数在时间更早的 60% 上拟合，在更晚的 40% 上评估",
+            "任九期次回测：期次范围完全晚于集成参数的拟合区间，每场概率都是赛前拟合",
         ],
     }
-    default_probs = [p for p, _ in pairs]
     ecfg = settings().get("ev", {})
     ev_active = float(ecfg.get("lambda_per_ev", 4.0)) > 0 or float(ecfg.get("double_ev_weight", 0.5)) > 0
-    if ev_active:
-        # 同一批留出集上不带 EV 的任九模拟，用于对照 EV 防冷规则的影响
-        summary["ren9_simulation_without_ev"] = simulate_ren9(hold, default_probs, sel_w, with_ev=False)
-    if default_weights is not None:
-        # 同一批留出集上纯回测结果的任九模拟，用于对照自建模型份额下限的影响
-        summary["ren9_simulation_learned"] = simulate_ren9(hold, learned_probs, sel_w)
+    # 任九组合的命中模拟用真实期次（官方赛单 + 赛果 + 奖金）；期次回测的联赛也并入上面的 walk-forward
+    if period_error:
+        summary["ren9_period_simulation_error"] = period_error
+    if draws and index:
+        mapped = period_sim.prepare(draws, rows_by_league)
+        summary["ren9_period_simulation"] = period_sim.simulate(draws, mapped, index, default_cfg, sel_w)
+        if ev_active:
+            # 同一批期次上不带 EV 的模拟，用于对照 EV 防冷规则的影响
+            summary["ren9_period_simulation_without_ev"] = period_sim.simulate(
+                draws, mapped, index, default_cfg, sel_w, with_ev=False)
+        if default_weights is not None:
+            # 同一批期次上纯回测结果（不抬自建模型份额）的模拟，用于对照份额下限的影响
+            summary["ren9_period_simulation_learned"] = period_sim.simulate(draws, mapped, index, fit, sel_w)
     # 只有学习到的集成在留出集上不差于初始权重时才写回配置
     better = bool(fit) and holdout["ensemble"]["log_loss"] <= holdout["ensemble_initial"]["log_loss"]
     summary["applied"] = bool(apply and better)

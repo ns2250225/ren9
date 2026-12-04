@@ -162,20 +162,25 @@ def test_min_model_share_does_not_change_matches_without_odds(monkeypatch):
 
 
 def test_history_eval_shows_ev_check_and_simulation_comparisons():
-    """报告的历史评估摘要有默认配置一行、EV 检验表和对照模拟；解读只给判断标准，不写死结论。"""
+    """报告的历史评估摘要有默认配置一行、EV 检验表和真实期次回测；解读只给判断标准，不写死结论。"""
     from ren9 import report
     from ren9.common import data_dir, write_json
 
     m = {"n": 10, "accuracy": 0.5, "brier": 0.6, "log_loss": 1.0, "rps": 0.2}
-    sim = {"coupons": 2, "strategies": {"balanced": {"hits": 1, "avg_bets": 24.0, "avg_tickets": 4.0, "compound_hits": 1}}}
+    sim = {"period_range": ["26077", "26176"], "periods_simulated": 2, "periods_skipped": 0,
+           "strategies": {"balanced": {"periods": 2, "hits": 1, "hit_rate": 0.5, "avg_bets": 24.0,
+                                       "cost": 96.0, "payout_after_tax": 300.0, "roi": 2.125}},
+           "coverage": {"matches_total": 28, "matches_replayed": 24}}
     write_json(data_dir() / "history" / "backtest_summary.json", {
         "leagues": ["E0"], "test_range": ["2025-01-01", "2026-01-01"], "holdout": {"ensemble": m, "ensemble_default": m},
         "ev_check": {"matches": 10, "top_pick": {"negative": {"n": 10, "model": 0.49, "market": 0.51, "actual": 0.52}},
                      "cold_pick": {"n": 4, "model": 0.24, "market": 0.22, "actual": 0.22}},
-        "ren9_simulation": sim, "ren9_simulation_without_ev": sim})
+        "ren9_period_simulation": sim, "ren9_period_simulation_without_ev": sim})
     md = report.history_eval_md()
     assert "集成（默认配置）" in md and "EV 判断的回测检验" in md
     assert "| 负EV | 10 | 49.0% | 51.0% | 52.0% |" in md and "| 防冷候选 | 4 | 24.0% | 22.0% | 22.0% |" in md
+    assert "任九真实期次回测（官方赛单第 26077 ~ 26176 期，可回放 2 期" in md
+    assert "| 均衡 | 2 | 1（50.0%） | 24.0 | 96 | 300 | 212.5% |" in md
     assert "不带 EV 规则：均衡 1" in md and "自建模型份额 0" not in md          # 没有跑过的对照不出现
 
 

@@ -205,9 +205,9 @@ def test_review_matches_official_results_and_real_roi(fake_http, draw_text):
     plan = r["plans"][0]
     assert plan["all_nine_hit"] and plan["hits"] == 9
     assert plan["cost"] == plan["bet_count"] * 2
-    # ROI 用官方真实奖金（3660 元，低于 1 万元免税）与真实成本
-    assert plan["prize_per_bet"] == 3660.0 and plan["winning_bets"] == 1
-    assert plan["roi"] == pytest.approx((3660 - plan["cost"]) / plan["cost"], abs=1e-3)
+    # ROI 用官方真实奖金（3660 元，低于 1 万元免税）与真实成本；复式（第 2 场双选）全中 = 2 注全中
+    assert plan["prize_per_bet"] == 3660.0 and plan["winning_bets"] == plan["bet_count"] == 2
+    assert plan["roi"] == pytest.approx((2 * 3660 - plan["cost"]) / plan["cost"], abs=1e-3)
     agg = review.aggregate("ren9")
     assert agg["period_count"] == 1 and agg["strategies"]["balanced"]["all_nine_hits"] == 1
     assert agg["calibration"] and agg["top_pick_buckets"]

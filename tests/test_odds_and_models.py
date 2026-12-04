@@ -9,7 +9,7 @@ from conftest import synthetic_league
 from models import elo, ensemble, metrics
 from models.dixon_coles import DixonColesModel
 from models.poisson import PoissonModel, calibrate_matrix, handicap_probs, outcome_probs, score_matrix
-from ren9 import backtest, odds
+from ren9 import backtest, odds, periods
 
 REF = date(2026, 11, 2)
 
@@ -372,13 +372,29 @@ def test_check_ev_compares_model_market_and_actual_rates():
     assert r["cold_pick"] is None                                       # 非首选结果的 EV 都为负
 
 
-def test_simulate_ren9_carries_ev_into_the_optimizer():
-    """模拟里各场带 EV（与运行时一致），没有赔率的场次记为无法计算 EV。"""
+def test_period_simulation_carries_ev_and_settles_by_official_result():
+    """真实期次模拟：官方赛果结算、官方奖金算 ROI；可回放场次不足 9 的期次跳过；
+    各场带 EV 与运行时一致——模型概率等于市场概率时，带不带 EV 的组票结果相同。"""
     probs = {"win": 0.5, "draw": 0.3, "loss": 0.2}
-    records = [{"date": "2026-11-01", "home": f"H{i}", "away": f"A{i}", "outcome": "win",
-                "probs": {"market": probs} if i % 2 else {}} for i in range(28)]
-    sim = backtest.simulate_ren9(records, [probs] * 28, {"probability": 0.4, "agreement": 0.2, "risk": 0.25})
-    assert sim["coupons"] == 2 and set(sim["strategies"]) == {"conservative", "balanced", "aggressive"}
-    plain = backtest.simulate_ren9(records, [probs] * 28, {"probability": 0.4, "agreement": 0.2, "risk": 0.25},
-                                   with_ev=False)                       # 不带 EV 的对照：模型概率等于市场概率时两者相同
+    rec = {"probs": {"elo": probs, "poisson": probs, "dixon_coles": probs, "market": probs}, "outcome": "win"}
+    index = {("E0", "2026-11-01", f"H{i}", f"A{i}"): rec for i in range(14)}
+    mapped = {("26100", i + 1): {"code": "E0", "row": {"date": "2026-11-01", "home": f"H{i}", "away": f"A{i}"}}
+              for i in range(14)}
+    draws = [
+        {"period": "26100", "draw_date": "2026-11-01", "ren9_prize": {"amount": 300.0},
+         "results": [{"seq": i + 1, "home_team": f"甲{i}", "away_team": f"乙{i}", "competition": "英超",
+                      "date": "2026-11-01", "result": "3"} for i in range(14)]},
+        {"period": "26101", "draw_date": "2026-11-08", "ren9_prize": {"amount": 200.0},
+         "results": [{"seq": i + 1, "home_team": f"丙{i}", "away_team": f"丁{i}", "competition": "世界杯",
+                      "date": "2026-11-08", "result": "1"} for i in range(14)]},
+    ]
+    cfg = {"method": "linear", "weights": {"elo": 0.6, "poisson": 0.2, "dixon_coles": 0.2}}
+    sel_w = {"probability": 0.4, "agreement": 0.2, "risk": 0.25}
+    sim = periods.simulate(draws, mapped, index, cfg, sel_w)
+    assert sim["periods_simulated"] == 1 and sim["periods_skipped"] == 1
+    assert sim["skipped"][0]["period"] == "26101"
+    assert sim["coverage"]["matches_replayed"] == 14 and sim["coverage"]["matches_total"] == 28
+    b = sim["strategies"]["balanced"]
+    assert b["periods"] == 1 and b["hits"] == 1 and b["roi"] is not None and b["cost"] > 0
+    plain = periods.simulate(draws, mapped, index, cfg, sel_w, with_ev=False)
     assert plain["strategies"] == sim["strategies"]

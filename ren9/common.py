@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -150,7 +151,14 @@ def write_json(path: Path, obj: Any) -> Path:
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2, default=str)
-    os.replace(tmp, path)
+    for i in range(4):                     # Windows 下替换可能被杀毒/索引暂时锁住，稍等重试
+        try:
+            os.replace(tmp, path)
+            return path
+        except PermissionError:
+            if i == 3:
+                raise
+            time.sleep(0.2 * (i + 1))
     return path
 
 

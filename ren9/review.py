@@ -33,19 +33,23 @@ def _evaluate_plan(plan: dict, outcomes: dict[int, str | None], void: set[int], 
         all_hit = all_hit and hit
         sel_out.append({"seq": seq, "match": s.get("match"), "picks": s["picks_zh"], "type": s["type"],
                         "actual": "*" if actual == "*" else OUTCOME_ZH.get(actual, "?"), "hit": hit})
-    # 逐票判定：任意一张票 9 场全中即中奖。无效场次任意选项都算中，该票在这些场次上的每个选项各成一注。
+    # 逐票判定：任意一张票 9 场全中即中奖。复式票全中时每一注都覆盖了全部赛果，
+    # 中奖注数 = 该票注数（无效场次任意选项都算中，同样每注都中）。
     win_tickets, ticket_rows = 0, []
     for t in plan.get("tickets") or [{"no": 1, "selections": plan.get("selections", [])}]:
-        won, n_win = len(t["selections"]) == 9, 1
+        won = len(t["selections"]) == 9
         for s in t["selections"]:
-            if s["seq"] in void:
-                n_win *= len(s["picks"])
-            elif outcomes.get(s["seq"]) not in s["picks"]:
+            if s["seq"] not in void and outcomes.get(s["seq"]) not in s["picks"]:
                 won = False
+        bet = t.get("bet_count")
+        if bet is None:
+            bet = 1
+            for s in t["selections"]:
+                bet *= len(s["picks"])
         hits = sum(1 for s in t["selections"] if s["seq"] in void or outcomes.get(s["seq"]) in s["picks"])
         ticket_rows.append({"no": t.get("no", 1), "bet_count": t.get("bet_count"), "picks": t.get("picks"),
                             "hits": hits, "total": len(t["selections"]), "won": won})
-        win_tickets += n_win if won else 0
+        win_tickets += bet if won else 0
     all_hit = win_tickets > 0
     tickets = win_tickets
     cost = plan.get("total_cost", 0)

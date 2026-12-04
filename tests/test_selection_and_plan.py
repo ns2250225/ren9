@@ -253,5 +253,6 @@ def test_portfolio_never_beats_the_best_possible_single_tickets():
 
 
 def test_balanced_preset_is_tighter_than_before():
+    # 2026-12 真实期次回测把均衡从 24 注/4 票上调到 32 注/5 票（9 场全中 5/56 → 8/56）
     ps = optimizer.preset("balanced")
-    assert ps["max_bets"] == 24 and ps["cost_aversion"] == 0.25 and ps["max_tickets"] == 4
+    assert ps["max_bets"] == 32 and ps["cost_aversion"] == 0.25 and ps["max_tickets"] == 5

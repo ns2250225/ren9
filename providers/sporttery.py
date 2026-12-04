@@ -105,6 +105,7 @@ def parse_ren9_draw(value: dict, source: dict) -> dict:
                 "home_team": _clean(m.get("masterTeamAllName")),
                 "away_team": _clean(m.get("guestTeamAllName")),
                 "competition": _clean(m.get("matchName")),
+                "date": (m.get("startTime") or "")[:10] or None,     # 北京时间比赛日期（回测映射用）
                 "result": (m.get("result") or "").strip() or None,   # 3 / 1 / 0 / *（* = 比赛无效，任意选项算中）
                 "score": (m.get("czScore") or "").strip() or None,
                 "half_score": (m.get("czHalfScore") or "").strip() or None,

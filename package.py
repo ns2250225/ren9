@@ -34,7 +34,7 @@ REQUIRED = (
     "ren9/__init__.py", "ren9/common.py", "ren9/store.py", "ren9/teams.py", "ren9/history.py",
     "ren9/pipeline.py", "ren9/schedule.py", "ren9/teamdata.py", "ren9/odds.py", "ren9/ev.py", "ren9/form.py",
     "ren9/lineup.py", "ren9/predict.py", "ren9/risk.py", "ren9/selector.py", "ren9/optimizer.py",
-    "ren9/portfolio.py", "ren9/report.py", "ren9/backtest.py", "ren9/review.py",
+    "ren9/portfolio.py", "ren9/report.py", "ren9/backtest.py", "ren9/periods.py", "ren9/review.py",
     "providers/__init__.py", "providers/base.py", "providers/espn.py", "providers/sporttery.py",
     "providers/football_data.py", "providers/c500.py", "providers/clubelo.py", "providers/understat.py",
     "models/__init__.py", "models/elo.py", "models/poisson.py", "models/dixon_coles.py",

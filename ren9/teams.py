@@ -104,11 +104,27 @@ class TeamResolver:
 
     def learn(self, zh: str, en: str, origin: str) -> None:
         """记录由对阵配对推断出的映射（origin 说明推断依据）。"""
-        k = self._key(zh)
-        if k in self._by_zh or not en:
-            return
-        self._learned[k] = {"zh": zh, "en": en, "origin": origin, "learned_at": now_iso()}
-        write_json(self._learned_path, self._learned)
+        self.learn_many({zh: en}, origin)
+
+    def learn_many(self, pairs: dict[str, str], origin: str) -> bool:
+        """批量记录配对推断的映射，一次写盘；不覆盖已有条目。
+
+        写盘失败（如 Windows 文件被暂时占用）不影响内存中的映射，返回 False，下次运行会重新学习。
+        """
+        added = False
+        for zh, en in pairs.items():
+            k = self._key(zh)
+            if k in self._by_zh or not en or k in self._learned:
+                continue
+            self._learned[k] = {"zh": zh, "en": en, "origin": origin, "learned_at": now_iso()}
+            added = True
+        if not added:
+            return True
+        try:
+            write_json(self._learned_path, self._learned)
+        except OSError:
+            return False
+        return True
 
     def names_for(self, zh: str, provider: str | None = None) -> list[str]:
         """某个数据源下可能的英文写法列表（最优先的在前）。"""

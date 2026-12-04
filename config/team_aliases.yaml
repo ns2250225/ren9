@@ -225,3 +225,72 @@ teams:
   - {zh: [柏太阳神], en: [Kashiwa Reysol]}
   - {zh: [上海海港], en: [Shanghai Port]}
   - {zh: [北京国安], en: [Beijing Guoan]}
+  # ---------- 芬兰超 ----------
+  - {zh: [赫尔辛基], en: [HJK Helsinki, HJK], fd: HJK, elo: HJK Helsinki}
+  - {zh: [赫尔辛基火花], en: [HIFK Helsinki, HIFK], fd: HIFK}
+  - {zh: [库奥皮奥], en: [KuPS Kuopio, KuPS], fd: KuPS}
+  - {zh: [坦佩雷山猫], en: [Ilves Tampere, Ilves], fd: Ilves}
+  - {zh: [国际图尔库], en: [FC Inter Turku, Inter Turku], fd: Inter Turku}
+  - {zh: [TPS图尔库, 图尔库], en: [TPS Turku, TPS], fd: TPS}
+  - {zh: [拉赫蒂], en: [FC Lahti, Lahti], fd: Lahti}
+  - {zh: [瓦萨], en: [VPS Vaasa, VPS], fd: VPS}
+  - {zh: [雅罗], en: [Jaro, FF Jaro], fd: Jaro}
+  - {zh: [塞伊奈约基], en: [SJK Seinajoki, SJK], fd: SJK}
+  - {zh: [AC奥卢], en: [AC Oulu], fd: AC Oulu}
+  - {zh: [玛丽港], en: [IFK Mariehamn, Mariehamn], fd: Mariehamn}
+  # ---------- 巴甲 ----------
+  - {zh: [弗拉门戈], en: [Flamengo], fd: Flamengo RJ}
+  - {zh: [帕尔梅拉斯], en: [Palmeiras]}
+  - {zh: [圣保罗], en: [Sao Paulo], fd: Sao Paulo}
+  - {zh: [科林蒂安], en: [Corinthians]}
+  - {zh: [桑托斯], en: [Santos FC, Santos], fd: Santos}
+  - {zh: [弗鲁米嫩塞], en: [Fluminense]}
+  - {zh: [博塔弗戈], en: [Botafogo], fd: Botafogo RJ}
+  - {zh: [瓦斯科达伽马, 瓦斯科], en: [Vasco da Gama], fd: Vasco}
+  - {zh: [巴西国际, 国际队], en: [Sport Club Internacional, Internacional], fd: Internacional}
+  - {zh: [格雷米奥], en: [Gremio]}
+  - {zh: [米内罗竞技], en: [Atletico Mineiro], fd: Atletico-MG}
+  - {zh: [巴拉纳竞技], en: [Athletico Paranaense], fd: Athletico-PR}
+  - {zh: [巴伊亚], en: [Bahia]}
+  - {zh: [维多利亚], en: [EC Vitoria, Vitoria], fd: Vitoria}
+  - {zh: [米拉索尔], en: [Mirassol], fd: Mirassol}
+  - {zh: [沙佩科恩斯], en: [Chapecoense], fd: Chapecoense-SC}
+  - {zh: [科里蒂巴], en: [Coritiba], fd: Coritiba}
+  - {zh: [里莫], en: [Remo], fd: Remo}
+  # ---------- 美职足 ----------
+  - {zh: [迈阿密国际], en: [Inter Miami CF, Inter Miami]}
+  - {zh: [洛杉矶FC], en: [Los Angeles FC, LAFC], fd: Los Angeles FC}
+  - {zh: [洛杉矶银河], en: [Los Angeles Galaxy, LA Galaxy], fd: Los Angeles Galaxy}
+  - {zh: [纽约红牛], en: [New York Red Bulls]}
+  - {zh: [纽约城FC, 纽约城], en: [New York City FC, New York City]}
+  - {zh: [西雅图海湾人], en: [Seattle Sounders FC, Seattle Sounders]}
+  - {zh: [波特兰伐木工], en: [Portland Timbers]}
+  - {zh: [温哥华白帽], en: [Vancouver Whitecaps FC, Vancouver Whitecaps]}
+  - {zh: [多伦多FC], en: [Toronto FC]}
+  - {zh: [蒙特利尔CF], en: [CF Montreal, Montreal Impact], fd: CF Montreal}
+  - {zh: [哥伦布机员], en: [Columbus Crew]}
+  - {zh: [华盛顿联], en: [D.C. United, DC United], fd: DC United}
+  - {zh: [芝加哥火焰], en: [Chicago Fire FC, Chicago Fire]}
+  - {zh: [休斯敦迪纳摩], en: [Houston Dynamo FC, Houston Dynamo]}
+  - {zh: [达拉斯FC, 达拉斯], en: [FC Dallas], fd: FC Dallas}
+  - {zh: [堪萨斯城竞技], en: [Sporting Kansas City], fd: Sporting Kansas City}
+  - {zh: [皇家盐湖城], en: [Real Salt Lake]}
+  - {zh: [科罗拉多急流], en: [Colorado Rapids]}
+  - {zh: [明尼苏达联], en: [Minnesota United FC, Minnesota United]}
+  - {zh: [圣何塞地震], en: [San Jose Earthquakes]}
+  - {zh: [奥斯汀FC], en: [Austin FC]}
+  - {zh: [圣路易斯城], en: [St. Louis City SC, St. Louis City]}
+  - {zh: [圣迭戈FC], en: [San Diego FC]}
+  - {zh: [辛辛那提FC], en: [FC Cincinnati]}
+  - {zh: [纳什维尔], en: [Nashville SC]}
+  - {zh: [夏洛特FC], en: [Charlotte FC, Charlotte], fd: Charlotte}
+  - {zh: [新英格兰革命], en: [New England Revolution]}
+  - {zh: [亚特兰大联], en: [Atlanta United FC, Atlanta Utd]}
+  - {zh: [奥兰多城], en: [Orlando City SC, Orlando City]}
+  - {zh: [费城联合], en: [Philadelphia Union]}
+  # ---------- 德乙 / 法乙补充 ----------
+  - {zh: [菲尔特], en: [Greuther Furth], fd: Greuther Furth}
+  - {zh: [马格德堡], en: [FC Magdeburg, Magdeburg], fd: Magdeburg}
+  - {zh: [德累斯顿], en: [Dynamo Dresden], fd: Dresden}
+  - {zh: [埃森], en: [Rot-Weiss Essen]}
+  - {zh: [索肖], en: [Sochaux]}

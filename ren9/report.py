@@ -97,7 +97,31 @@ def history_eval_md() -> str:
             parts.append(table(["概率区间", "场数", "平均预测", "实际命中"],
                                [[b["range"], b["count"], pct(b["mean_predicted"], 1), pct(b["hit_rate"], 1)]
                                 for b in bt["top_pick_buckets"]], "lrrr"))
-        if bt.get("ren9_simulation"):
+        if bt.get("ren9_period_simulation_error"):
+            parts.append(f"任九真实期次回测：{bt['ren9_period_simulation_error']}。")
+        per = bt.get("ren9_period_simulation") or {}
+        if per.get("strategies"):
+            cov = per.get("coverage") or {}
+            parts.append(f"任九真实期次回测（官方赛单第 {per['period_range'][0]} ~ {per['period_range'][1]} 期，"
+                         f"可回放 {per['periods_simulated']} 期 / 跳过 {per['periods_skipped']} 期；"
+                         f"可回放场次 {cov.get('matches_replayed', 0)}/{cov.get('matches_total', 0)}，"
+                         "欧冠、欧国联、世界杯等无历史数据的赛事不可回放）：")
+            rows = []
+            for k, v in per["strategies"].items():
+                rows.append([STRATEGY_ZH.get(k, k), v["periods"], f"{v['hits']}（{pct(v['hit_rate'], 1)}）",
+                             f"{v['avg_bets']:.1f}", f"{v['cost']:.0f}", f"{v['payout_after_tax']:.0f}",
+                             pct(v["roi"], 1) if v["roi"] is not None else "—"])
+            parts.append(table(["策略", "期数", "9 场全中", "平均注数", "累计成本(元)", "累计税后奖金(元)", "ROI"],
+                               rows, "lrrrrrr"))
+            others = [(label, bt[key]) for label, key in
+                      (("不带 EV 规则", "ren9_period_simulation_without_ev"),
+                       ("自建模型份额 0（纯回测结果）", "ren9_period_simulation_learned")) if bt.get(key)]
+            if others:
+                parts.append("同一批期次的对照（9 场全中次数）：" + "；".join(
+                    f"{label}：" + "、".join(f"{STRATEGY_ZH.get(k, k)} {v['hits']}"
+                                            for k, v in o["strategies"].items())
+                    for label, o in others) + "。")
+        elif bt.get("ren9_simulation"):
             s = bt["ren9_simulation"]
             parts.append(f"任九组合历史模拟（留出集按时间每 14 场组成一组，共 {s['coupons']} 组）："
                          + "；".join(f"{STRATEGY_ZH.get(k, k)} 9 场全中 {v['hits']}/{s['coupons']}"
