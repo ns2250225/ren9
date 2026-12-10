@@ -15,6 +15,10 @@
   而不是次概率项；单选永远取概率最高项（与模型 prediction 一致）。
 - 没有 EV（无赔率）的比赛用基础 λ 与纯概率排序，行为不变。
 
+博冷（策略预设 cold_matches > 0 时启用，见 ren9/cold.py）：选出的 9 场里挑 K 场大热门作为"博冷场"，
+固定双选"热门 + 热门翻车的冷门结果"（每张票都包含），注数 × 2^K；其余场次在剩下的预算
+（注数上限 // 2^K）内照常优化单张复式与多票组合。
+
 多票组合（策略预设 max_tickets > 1 时启用）：同样的预算拆成几张互不重叠的复式票（见 portfolio.py），
 去掉单张复式里概率极低的组合，换成概率更高的组合。多票方案的全中概率更高时采用多票方案，
 并保留单张复式的结果（compound_alternative）供对照。
@@ -24,12 +28,13 @@ from __future__ import annotations
 import itertools
 import math
 
+from ren9 import cold as cold_mod
 from ren9 import ev as ev_mod
 from ren9 import portfolio
 from ren9.common import OUTCOMES, OUTCOME_ZH, now_iso, picks_zh, settings
 
 
-VERSION = 4          # 方案结构或优化逻辑变化时加 1，已保存的方案会自动重算
+VERSION = 5          # 方案结构或优化逻辑变化时加 1，已保存的方案会自动重算
 
 
 def fingerprint() -> str:
@@ -71,17 +76,21 @@ def preset(strategy: str, budget: float | None = None) -> dict:
     return p
 
 
-def _options(p: dict, q: dict | None, alpha: float,
-             ev_fair: dict | None = None, evw: float = 0.0) -> list[tuple[list[str], float, float]]:
-    """某一场 k=1,2,3 时的最优选项集合：[(选项, 目标值 f, 覆盖概率)]。
+def _values(m: dict, alpha: float, evw: float) -> dict:
+    """某一场各结果的选项价值：p·q^(−α)，EV 加成见 ev.boosted_value（双选防冷时优先包住高 EV 的冷门）。"""
+    p = m["probabilities"]
+    q = m.get("market") or p
+    ef = (m.get("ev") or {}).get("ev_fair") or {}
+    return {o: ev_mod.boosted_value(p[o], q[o], alpha, ef.get(o), evw) for o in OUTCOMES}
 
-    排序价值 = p·q^(−α)，EV 加成见 ev.boosted_value（双选防冷时优先包住高 EV 的冷门）。
-    α = 0（不带冷门偏好）时第一项恒为概率最高项，保证单选与模型 prediction 一致。
+
+def _options(p: dict, value: dict, keep_top: bool = True) -> list[tuple[list[str], float, float]]:
+    """某一场 k=1,2,3 时的最优选项集合：[(选项, 目标值 f, 覆盖概率)]，按选项价值从高到低取前 k 个。
+
+    keep_top（α = 0，不带冷门偏好）时第一项恒为概率最高项，保证单选与模型 prediction 一致。
     """
-    q = q or p
-    value = {o: ev_mod.boosted_value(p[o], q[o], alpha, (ev_fair or {}).get(o), evw) for o in OUTCOMES}
     order = sorted(OUTCOMES, key=lambda o: (-value[o], OUTCOMES.index(o)))
-    if alpha == 0:
+    if keep_top:
         top_p = min(OUTCOMES, key=lambda o: (-p[o], OUTCOMES.index(o)))
         if order[0] != top_p:
             order.remove(top_p)
@@ -93,7 +102,8 @@ def _options(p: dict, q: dict | None, alpha: float,
     return out
 
 
-def _selection(m: dict, picks: list[str], ev_lambda: float | None = None) -> dict:
+def _selection(m: dict, picks: list[str], ev_lambda: float | None = None,
+               hunt: dict | None = None) -> dict:
     top = max(OUTCOMES, key=lambda x: m["probabilities"][x])
     ev = m.get("ev") or {}
     cold = ev.get("cold_pick")
@@ -112,6 +122,12 @@ def _selection(m: dict, picks: list[str], ev_lambda: float | None = None) -> dic
         "cold_pick_zh": cold.get("outcome_zh") if cold else None,
         "cold_covered": bool(cold and cold["outcome"] in picks),
         "ev_lambda": ev_lambda,
+        # 博冷场（仅博冷策略）：热门 hot_pick_zh 照买，同时包住热门翻车的冷门 upset_zh
+        "cold_hunt": bool(hunt),
+        "hot_pick_zh": hunt["hot_zh"] if hunt else None,
+        "hot_market": hunt["hot_market"] if hunt else None,
+        "upset_zh": hunt["upset_zh"] if hunt else None,
+        "cold_score": hunt["score"] if hunt else None,
     }
 
 
@@ -137,29 +153,39 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
     evw = ecfg["double_ev_weight"]
     # 每场的成本厌恶：正 EV 更倾向单选，负 EV 更倾向双选/全选防冷（见模块 docstring）
     lams = [ev_mod.lambda_for(m.get("ev"), lam, ecfg) for m in matches]
-    opts = [_options(m["probabilities"], m.get("market"), alpha,
-                     (m.get("ev") or {}).get("ev_fair"), evw) for m in matches]
-    n = len(matches)
+    values = [_values(m, alpha, evw) for m in matches]
+    # 博冷场：固定双选"热门 + 冷门"（每张票都包含），其余场次在剩下的预算里照常优化
+    ccfg = cold_mod.config(ps)
+    hunts = cold_mod.assign(matches, ccfg, max_bets) if ccfg else {}
+    fixed_bets = 2 ** len(hunts)
+    fixed_cover = math.prod(sum(matches[i]["probabilities"][o] for o in h["picks"]) for i, h in hunts.items())
+    free = [i for i in range(len(matches)) if i not in hunts]
+    free_bets = max_bets // fixed_bets
+    opts = [_options(m["probabilities"], values[i], alpha == 0) for i, m in enumerate(matches)]
     best, best_key = None, None
-    for ks in itertools.product((0, 1, 2), repeat=n):
+    for ks in itertools.product((0, 1, 2), repeat=len(free)):
         doubles, triples = ks.count(1), ks.count(2)
         if doubles > max_d or triples > max_t:
             continue
         bets = (2 ** doubles) * (3 ** triples)
-        if bets > max_bets:
+        if bets > free_bets:
             continue
         # λ 按场取：N = Π|S_i| ⇒ λ·log N = Σ λ_i·log|S_i|，各场 λ_i 可以不同
-        obj = sum(math.log(max(opts[i][k][1], 1e-12)) for i, k in enumerate(ks)) \
-            - sum(lams[i] * math.log(ks[i] + 1) for i in range(n))
+        obj = sum(math.log(max(opts[i][k][1], 1e-12)) for i, k in zip(free, ks)) \
+            - sum(lams[i] * math.log(k + 1) for i, k in zip(free, ks))
         key = (round(obj, 10), -bets)
         if best_key is None or key > best_key:
             best, best_key = ks, key
     if best is None:
         raise ValueError("预算不足以生成任何方案")
 
-    compound_picks, hit = [], 1.0
-    for o, k in zip(opts, best):
-        picks, _, cover = o[k]
+    choice = dict(zip(free, best))
+    compound_picks, hit = [], fixed_cover
+    for i, o in enumerate(opts):
+        if i in hunts:
+            compound_picks.append(hunts[i]["picks"])
+            continue
+        picks, _, cover = o[choice[i]]
         compound_picks.append(picks)
         hit *= cover
     unit = ps["unit_price"]
@@ -170,20 +196,16 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
 
     # 多票组合：同样的预算拆成几张互不重叠的复式票
     max_tk = int(ps.get("max_tickets", 1) if max_tickets is None else max_tickets)
-    if max_tk > 1 and max_bets > 1:
-        values = None
-        if alpha > 0 or evw > 0:
-            values = []
-            for m in matches:
-                q = m.get("market") or m["probabilities"]
-                ef = (m.get("ev") or {}).get("ev_fair") or {}
-                values.append({o: ev_mod.boosted_value(m["probabilities"][o], q[o], alpha, ef.get(o), evw)
-                               for o in OUTCOMES})
-        pf = portfolio.optimize([m["probabilities"] for m in matches], max_bets, max_tk, values, lam)
-        if len(pf["tickets"]) > 1 and pf["hit_probability"] > hit + 1e-9:
-            tickets = [_ticket(i + 1, matches, t["picks"], unit, t["probability"])
-                       for i, t in enumerate(pf["tickets"])]
-            hit = pf["hit_probability"]
+    if max_tk > 1 and free_bets > 1:
+        pf = portfolio.optimize([matches[i]["probabilities"] for i in free], free_bets, max_tk,
+                                [values[i] for i in free] if alpha > 0 or evw > 0 else None, lam)
+        if len(pf["tickets"]) > 1 and pf["hit_probability"] * fixed_cover > hit + 1e-9:
+            tickets = []
+            for no, t in enumerate(pf["tickets"], 1):
+                full = dict(zip(free, t["picks"]))
+                picks = [hunts[i]["picks"] if i in hunts else full[i] for i in range(len(matches))]
+                tickets.append(_ticket(no, matches, picks, unit, t["probability"] * fixed_cover))
+            hit = pf["hit_probability"] * fixed_cover
             mode = "tickets"
 
     # 逐场推荐 = 单张复式方案的选择（类型、覆盖概率、单选/双选/全选场数都按它计算，
@@ -191,7 +213,7 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
     # 它可能比单张复式多出个别结果（副票换成的次选），不能当成一张复式票去买。
     selections = []
     for idx, (m, picks) in enumerate(zip(matches, compound_picks)):
-        s = _selection(m, picks, lams[idx])
+        s = _selection(m, picks, lams[idx], hunts.get(idx))
         union = {o for t in tickets for o in t["selections"][idx]["picks"]}
         s["tickets_picks"] = [o for o in OUTCOMES if o in union]
         s["tickets_picks_zh"] = picks_zh(s["tickets_picks"])
@@ -222,10 +244,35 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
         "all_singles_hit_probability": round(singles_hit, 6),
         "params": {"cost_aversion": lam, "cold_alpha": alpha, "max_doubles": max_d, "max_triples": max_t,
                    "max_tickets": max_tk, "ev_lambda_per_ev": ecfg["lambda_per_ev"],
-                   "double_ev_weight": evw},
-        "note": "多选会提高组合覆盖率，但成本同比例增加，并不代表一定提高最终收益。"
+                   "double_ev_weight": evw, **({"cold": ccfg} if ccfg else {})},
+        # 博冷策略：本期的博冷场（热门照买、加包冷门的场次）；其他策略为 None
+        "cold_hunt": _cold_summary(matches, selections, hunts, hit) if ccfg else None,
+        "note": (COLD_NOTE if ccfg else "") +
+                "多选会提高组合覆盖率，但成本同比例增加，并不代表一定提高最终收益。"
                 "负EV场次按 EV 防冷规则优先双选（见报告 EV 列），EV 为模型估计，不是价值保证。",
     }
+
+
+COLD_NOTE = ("博冷策略在几场大热门上热门照买、同时包住热门翻车的冷门（双选），注数随之翻倍，"
+             "其余场次能分到的覆盖变少；它博的是热门翻车、多数彩票出局时的高奖金，不保证命中或盈利。")
+
+
+def _cold_summary(matches: list[dict], selections: list[dict], hunts: dict, hit: float) -> dict:
+    """博冷场清单，以及"全中且至少一场博冷场热门翻车（打出所包冷门）"的模型概率（各场独立假设）。"""
+    rows, hot_share = [], 1.0
+    for i in sorted(hunts):
+        h, s = hunts[i], selections[i]
+        p = matches[i]["probabilities"]
+        hot_share *= p[h["hot"]] / max(p[h["hot"]] + p[h["upset"]], 1e-12)
+        rows.append({"seq": s["seq"], "match": s["match"], "hot_zh": h["hot_zh"],
+                     "hot_market": h["hot_market"], "hot_model": h["hot_model"],
+                     "upset_zh": h["upset_zh"], "upset_market": h["upset_market"], "upset_model": h["upset_model"],
+                     "picks_zh": s["picks_zh"], "coverage": s["coverage"], "score": h["score"],
+                     "relaxed": h["relaxed"], "relaxed_reason": h["ineligible_reason"] if h["relaxed"] else None})
+    return {"matches": rows, "count": len(rows),
+            # 全中概率里"至少一场博冷场打出冷门"的部分——高奖金期的命中概率
+            "upset_hit_probability": round(hit * (1 - hot_share), 6) if rows else 0.0,
+            "relaxed": any(r["relaxed"] for r in rows)}
 
 
 def build_plan(selection: dict, predictions: dict, risk: dict, odds: dict | None, strategy: str,

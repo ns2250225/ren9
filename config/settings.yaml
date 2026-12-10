@@ -48,6 +48,30 @@ strategy:
       cost_aversion: 0.05
       cold_alpha: 0.35
       score_weights: {probability: 0.50, agreement: 0.15, data_quality: 0.15, risk: 0.20}
+    # 博冷：博大热门翻车。选出的 9 场里挑 cold_matches 场大热门作为"博冷场"，热门照买、同时包住
+    # 热门翻车的冷门结果（双选，每张票都包含），其余场次照常覆盖（见 ren9/cold.py）。普通方案常把
+    # 大热门单选当胆，热门一翻车就出局；博冷场就是为了在这种多数彩票出局、奖金放大的期次里不出局。
+    #   cold_prize_elasticity β：结果价值 = 模型概率 × 市场概率^(−β)，用于挑博冷场、选包哪个冷门。
+    #     用官方真实奖金标定：log(单注奖金) 对当期 14 场 Σ−log(赛果市场概率) 的回归斜率 0.89~1.18
+    #     （39 期，R² 0.69~0.85），取 1.1
+    #   cold_hot_min：热门的市场概率至少多少才算"大热门"（翻车才有奖金放大）
+    #   cold_min_prob：所包冷门的模型概率至少多少（冷门本身不能毫无机会）
+    # 真实期次回测（52 期，2026-12-10，128 注）：博冷场 1~2 场时全中 7 次但没有一次是靠热门翻车命中的
+    # （其余场次多分到的覆盖在热门打出的期次里中奖，和普通方案没区别）；3 场全中 8 次、其中 4 次靠
+    # 博冷场热门翻车命中；4 场 4 次。同样花费的激进策略 10 次、0 次靠热门翻车。β=1.6 为 9 次 / 5 次，
+    # 但调参段反而更差，属于噪声，保留标定值；热门门槛 / 冷门下限 / λ 的变体只差 ±1 次，取原则性默认值。
+    cold:
+      max_bets: 128
+      max_doubles: 8
+      max_triples: 3
+      max_tickets: 6
+      cost_aversion: 0.05
+      cold_alpha: 0.0
+      cold_matches: 3
+      cold_prize_elasticity: 1.1
+      cold_hot_min: 0.5
+      cold_min_prob: 0.15
+      score_weights: {probability: 0.50, agreement: 0.15, data_quality: 0.15, risk: 0.20}
 
 ev:
   # 期望值 EV：模型概率相对市场赔率的偏差，用于每场"单选打出 / 双选防冷"的判断。

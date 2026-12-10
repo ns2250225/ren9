@@ -25,8 +25,9 @@ def base_parser(desc: str, strategy: bool = False) -> argparse.ArgumentParser:
     p.add_argument("--matches", help="只重新分析指定场次，逗号分隔，如 3,8")
     p.add_argument("--full", action="store_true", help="输出完整 JSON（默认输出摘要，完整结果在 output_file）")
     if strategy:
-        p.add_argument("--strategy", choices=["conservative", "balanced", "aggressive"], help="策略，默认 balanced")
-        p.add_argument("--all-strategies", action="store_true", help="同时生成保守/均衡/激进三套方案")
+        p.add_argument("--strategy", choices=["conservative", "balanced", "aggressive", "cold"],
+                       help="策略，默认 balanced；cold = 博冷（3 场大热门热门照买、加包冷门，博热门翻车）")
+        p.add_argument("--all-strategies", action="store_true", help="同时生成保守/均衡/激进/博冷四套方案")
         p.add_argument("--budget", type=float, help="预算上限（元），覆盖策略默认注数上限")
     return p
 

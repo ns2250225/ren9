@@ -23,7 +23,7 @@ python ../scripts/select_matches.py --date today --strategy conservative
 python ../scripts/select_matches.py --date today --all-strategies
 ```
 
-输入：通用参数 + `--strategy conservative|balanced|aggressive`（默认 balanced）。仅适用于 `--game-type ren9`。
+输入：通用参数 + `--strategy conservative|balanced|aggressive|cold`（默认 balanced）。仅适用于 `--game-type ren9`。
 
 ## 四个阶段
 

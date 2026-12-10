@@ -26,7 +26,7 @@ from providers.base import ProviderError
 # 官方赛事名与 config/data_sources.yaml 的赛事名不一致时在这里对齐
 COMPETITION_ALIAS = {"瑞超": "瑞典超", "英联赛杯": "英联杯", "国际赛": "友谊赛"}
 HIST_MODELS = ("elo", "poisson", "dixon_coles")
-STRATEGIES = ("conservative", "balanced", "aggressive")
+STRATEGIES = ("conservative", "balanced", "aggressive", "cold")
 
 
 def fetch(count: int = 100, refresh: bool = False) -> list[dict]:

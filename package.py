@@ -5,6 +5,8 @@
 打包前会检查 REQUIRED 里的核心文件是否齐全，缺任何一个都直接报错，不生成残缺的包；
 ren9 / models / providers / scripts / skills 里的运行文件也必须列进 REQUIRED（新增模块或脚本后
 同样会提示补全），清单不会悄悄失去保护。
+还会检查策略清单一致性：config/settings.yaml 的每个策略预设（保守 / 均衡 / 激进 / 博冷）都必须
+接进流程、期次回测、报告与命令行（strategy_problems），新增策略漏接任何一处都停止打包。
 回测学习到的参数（config/model_weights.learned.yaml）存在时会随包发布，安装后不用重新回测；
 不存在时只给出提示——那样安装后用的是初始权重，需要先运行 scripts/backtest.py。
 
@@ -16,6 +18,7 @@ ren9 / models / providers / scripts / skills 里的运行文件也必须列进 R
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -34,7 +37,7 @@ REQUIRED = (
     "ren9/__init__.py", "ren9/common.py", "ren9/store.py", "ren9/teams.py", "ren9/history.py",
     "ren9/pipeline.py", "ren9/schedule.py", "ren9/teamdata.py", "ren9/odds.py", "ren9/ev.py", "ren9/form.py",
     "ren9/lineup.py", "ren9/predict.py", "ren9/risk.py", "ren9/selector.py", "ren9/optimizer.py",
-    "ren9/portfolio.py", "ren9/report.py", "ren9/backtest.py", "ren9/periods.py", "ren9/review.py",
+    "ren9/portfolio.py", "ren9/cold.py", "ren9/report.py", "ren9/backtest.py", "ren9/periods.py", "ren9/review.py",
     "providers/__init__.py", "providers/base.py", "providers/espn.py", "providers/sporttery.py",
     "providers/football_data.py", "providers/c500.py", "providers/clubelo.py", "providers/understat.py",
     "providers/lottery_lab.py",
@@ -77,6 +80,40 @@ def collect() -> list[str]:
     return files
 
 
+def strategy_problems() -> list[str]:
+    """策略清单一致性：config/settings.yaml 的每个策略预设都必须接进流程、期次回测、报告与命令行，
+    否则发布出去的包里用户选不到这个策略、回测不统计它、报告显示英文名。返回不一致之处（空 = 一致）。"""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import yaml
+
+    from ren9 import periods, pipeline, report
+
+    cfg = yaml.safe_load((ROOT / "config" / "settings.yaml").read_text(encoding="utf-8"))
+    presets = set(cfg["strategy"]["presets"])
+    cli = (ROOT / "scripts" / "_cli.py").read_text(encoding="utf-8")
+    m = re.search(r'"--strategy",\s*choices=\[([^\]]*)\]', cli)
+    places = {
+        "ren9/pipeline.py STRATEGIES": set(pipeline.STRATEGIES),
+        "ren9/periods.py STRATEGIES": set(periods.STRATEGIES),
+        "ren9/report.py STRATEGY_ZH": set(report.STRATEGY_ZH),
+        "scripts/_cli.py --strategy choices": set(re.findall(r'"(\w+)"', m.group(1))) if m else set(),
+    }
+    out = []
+    for where, have in places.items():
+        if have != presets:
+            out.append(f"{where}：缺少 {sorted(presets - have) or '—'}，多出 {sorted(have - presets) or '—'}")
+    if cfg["strategy"].get("default") not in presets:
+        out.append(f"strategy.default = {cfg['strategy'].get('default')} 不是已有的策略预设")
+    return out
+
+
+def _strategy_names() -> dict:
+    from ren9.report import STRATEGY_ZH
+
+    return dict(STRATEGY_ZH)
+
+
 def main() -> None:
     for s in (sys.stdout, sys.stderr):
         try:
@@ -89,8 +126,12 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "dist" / f"{NAME}.zip"))
     args = ap.parse_args()
     files = collect()
+    bad = strategy_problems()
+    if bad:
+        raise SystemExit("策略清单不一致，停止打包（新增策略后要同时接进这些地方）：\n  " + "\n  ".join(bad))
     dirs = sorted({f.split("/")[0] for f in files if "/" in f})
     print(f"{len(files)} 个文件，二级目录：{', '.join(dirs)}")
+    print("策略：" + " / ".join(f"{k}（{v}）" for k, v in _strategy_names().items()))
     if LEARNED in files:
         print(f"包含回测学习到的集成参数：{LEARNED}")
     else:

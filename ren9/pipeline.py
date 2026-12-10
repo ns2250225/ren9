@@ -12,7 +12,7 @@ from ren9 import form, optimizer, predict, report, risk, schedule, selector, sto
 from ren9.common import data_dir, now, now_iso, parse_dt, resolve_date, settings, write_json
 
 ORDER = ("schedule", "team_data", "odds", "form_analysis", "probabilities", "risk", "selection", "plans", "report")
-STRATEGIES = ("conservative", "balanced", "aggressive")
+STRATEGIES = ("conservative", "balanced", "aggressive", "cold")
 
 
 @dataclass

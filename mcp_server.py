@@ -97,7 +97,8 @@ def select_nine_matches(date: str = "today", period: str = "", strategy: str = "
 @mcp.tool()
 def optimize_bet(date: str = "today", period: str = "", strategy: str = "balanced", budget: float = 0,
                  all_strategies: bool = False, refresh: bool = False) -> dict:
-    """为选中的 9 场分配单选 / 双选 / 全选，计算注数、成本与模型估计的全中概率。budget 为预算上限（元）。"""
+    """为选中的 9 场分配单选 / 双选 / 全选，计算注数、成本与模型估计的全中概率。budget 为预算上限（元）。
+    strategy: conservative / balanced / aggressive / cold（博冷：3 场大热门热门照买、加包热门翻车的冷门）。"""
     ctx = _ctx(date, "ren9", period, refresh, strategy=strategy, all_strategies=all_strategies,
                budget=budget or None)
     st = _guard(ctx, "plans")

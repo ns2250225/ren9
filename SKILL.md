@@ -55,7 +55,8 @@ python "$SKILL_DIR/scripts/generate_report.py" --date today
 |---|---|
 | 分析今天的任九 / 帮我推荐一套方案 | `python scripts/generate_report.py --date today` |
 | 推荐今天的任九，保守策略 | `python scripts/generate_report.py --date today --strategy conservative` |
-| 分析本期 14 场，生成三套方案 | `python scripts/generate_report.py --date today --all-strategies` |
+| 分析本期 14 场，生成四套方案 | `python scripts/generate_report.py --date today --all-strategies` |
+| 想博冷门 / 博大奖 / 博热门翻车 | `python scripts/generate_report.py --date today --strategy cold` |
 | 预算 100 元以内 | 追加 `--budget 100` |
 | 重新分析第 3 场和第 8 场 | `python scripts/generate_report.py --date today --matches 3,8 --refresh` |
 | 详细看看第 3 场 | `python scripts/generate_report.py --date today --match 3 --print` |
@@ -67,7 +68,9 @@ python "$SKILL_DIR/scripts/generate_report.py" --date today
 | 数据源还能用吗 | `python scripts/check_sources.py` |
 
 `generate_report.py` 会自动运行缺少的上游阶段，所以一条命令即可完成整个流程。
-策略：`conservative`（保守）/ `balanced`（均衡，默认）/ `aggressive`（激进）。
+策略：`conservative`（保守）/ `balanced`（均衡，默认）/ `aggressive`（激进）/ `cold`（博冷）。
+博冷策略博的是热门的冷：挑 3 场大热门，热门照买、同时包住热门翻车的冷门（双选），其余场次照常覆盖；
+真实期次回测 52 期全中 8 次、其中 4 次靠热门翻车命中，同样花费的激进 10 次、0 次靠热门翻车。
 
 ## 标准流程
 

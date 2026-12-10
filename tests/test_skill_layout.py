@@ -107,6 +107,19 @@ def test_package_requires_new_runtime_files_to_be_listed(tmp_path, monkeypatch):
         package.collect()
 
 
+def test_package_checks_strategy_lists_are_consistent(monkeypatch):
+    """每个策略预设都要接进流程 / 期次回测 / 报告 / 命令行；漏接一处，打包检查能发现。"""
+    sys.path.insert(0, str(ROOT))
+    import package
+    from ren9 import pipeline, report
+
+    assert package.strategy_problems() == []
+    monkeypatch.setattr(report, "STRATEGY_ZH", {k: v for k, v in report.STRATEGY_ZH.items() if k != "cold"})
+    monkeypatch.setattr(pipeline, "STRATEGIES", pipeline.STRATEGIES + ("extra",))
+    bad = "\n".join(package.strategy_problems())
+    assert "STRATEGY_ZH：缺少 ['cold']" in bad and "pipeline.py STRATEGIES：缺少 —，多出 ['extra']" in bad
+
+
 def test_no_platform_specific_dependencies():
     """核心代码不能 import 任何 Agent 平台的专属 SDK。"""
     banned = re.compile(r"^\s*(import|from)\s+(openclaw|hermes|codex|cursor|claude_code|anthropic|openai)\b", re.M)
@@ -123,7 +136,7 @@ def test_settings_match_prd():
     assert cfg["lottery"] == {"game_type": "ren9", "expected_matches": 14, "selected_matches": 9, "unit_price": 2}
     assert cfg["safety"]["never_invent_data"] and cfg["safety"]["stop_on_invalid_schedule"]
     assert cfg["data"]["require_official_schedule"] and cfg["data"]["allow_manual_schedule"]
-    assert set(cfg["strategy"]["presets"]) == {"conservative", "balanced", "aggressive"}
+    assert set(cfg["strategy"]["presets"]) == {"conservative", "balanced", "aggressive", "cold"}
     w = yaml.safe_load((ROOT / "config" / "model_weights.yaml").read_text(encoding="utf-8"))
     assert abs(sum(w["ensemble"]["initial"].values()) - 1) < 1e-9
 

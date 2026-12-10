@@ -8,7 +8,7 @@ from ren9.ev import KEY as EV_KEY, VERDICT_SHORT
 from ren9.lineup import describe as describe_absences
 from ren9.risk import FACTOR_ZH
 
-STRATEGY_ZH ={"conservative": "保守", "balanced": "均衡", "aggressive": "激进"}
+STRATEGY_ZH = {"conservative": "保守", "balanced": "均衡", "aggressive": "激进", "cold": "博冷"}
 MODEL_ZH = {"elo": "Elo", "poisson": "Poisson", "dixon_coles": "Dixon-Coles", "market": "市场去水"}
 FORM_ZH = {"W": "胜", "D": "平", "L": "负"}
 
@@ -305,6 +305,30 @@ def _ev_plan_line(plan: dict) -> str:
     return line
 
 
+def _cold_md(plan: dict) -> str:
+    """博冷策略的博冷场清单：哪几场大热门在照买热门的同时包住了冷门。其他策略返回空串。"""
+    ch = plan.get("cold_hunt")
+    if not ch or not ch.get("matches"):
+        return ""
+
+    def prob(r, key):
+        mk, md = r.get(f"{key}_market"), r[f"{key}_model"]
+        return f"{r[key + '_zh']}（市场 {pct(mk)} / 模型 {pct(md)}）" if mk is not None \
+            else f"{r[key + '_zh']}（无赔率，模型 {pct(md)}）"
+
+    rows = [[r["seq"], r["match"], prob(r, "hot"), prob(r, "upset"), r["picks_zh"], pct(r["coverage"], 1),
+             f"{r['score']:.2f}", "否：" + r["relaxed_reason"] if r["relaxed"] else "是"] for r in ch["matches"]]
+    out = [f"**博冷场**（{ch['count']} 场大热门：热门照买，同时包住热门翻车的冷门；"
+           f"模型估计全中且至少一场热门翻车的概率 {ch['upset_hit_probability'] * 100:.3f}%）",
+           table(["场次", "对阵", "热门", "博的冷门", "选择", "覆盖概率", "博冷价值", "满足候选条件"], rows, "rlllcrrl"),
+           "> 普通方案常把大热门单选当胆，热门一翻车就出局；而热门翻车、多数彩票出局的期次，单注奖金会成倍放大。"
+           "博冷场在热门之外加包这个冷门，就是为了在这种期次里不出局。"
+           "博冷价值 = 冷门的 概率×市场概率^(−β) ÷ 热门的同一数值（β 为奖金弹性），是排序依据，不是收益保证。"]
+    if ch.get("relaxed"):
+        out.append("> ⚠️ 本期满足条件的大热门不足，部分博冷场是用不满足条件的比赛补足的（见最后一列）。")
+    return "\n\n".join(out)
+
+
 def _plan_stats(plan: dict) -> str:
     if not plan or plan.get("status") != "ok":
         return f"未生成正式方案：{(plan or {}).get('message', '')}"
@@ -316,6 +340,10 @@ def _plan_stats(plan: dict) -> str:
         f"双选：{plan['doubles']}场",
         f"全选：{plan['triples']}场",
         _ev_plan_line(plan),
+        *([f"博冷场：{plan['cold_hunt']['count']} 场热门照买并包冷门（"
+           + "、".join(f"第{r['seq']}场 {r['hot_zh']}+{r['upset_zh']}" for r in plan["cold_hunt"]["matches"])
+           + f"），全中且至少一场热门翻车的模型概率 {plan['cold_hunt']['upset_hit_probability'] * 100:.3f}%"]
+          if plan.get("cold_hunt") else []),
         *(["（以上为方案 A 单张复式的配置）", "",
            f"购买方式：方案 B 多票组合，{len(plan['tickets'])} 张复式票"] if multi else ["", "购买方式：1 张复式票"]),
         f"组合数量：{plan['bet_count']}注",
@@ -379,13 +407,16 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
         multi = len(plan.get("tickets") or []) > 1
         selected_table = table(
             ["场次", "对阵", "推荐", "类型", "覆盖概率", "首选EV", "风险"] + (["多票覆盖"] if multi else []),
-            [[s["seq"], s["match"], s["picks_zh"], s["type"], pct(s["coverage"], 1),
+            [[s["seq"], s["match"], s["picks_zh"], s["type"] + ("·博冷" if s.get("cold_hunt") else ""),
+              pct(s["coverage"], 1),
               ev_cell(s.get("top_ev"), s.get("ev_verdict")), RISK_ZH.get(s["risk_level"], "—")]
              + ([s.get("tickets_picks_zh") or s["picks_zh"]] if multi else [])
              for s in plan["selections"]], "rllcrcc" + ("c" if multi else ""))
         if multi:
             selected_table += ("\n\n> \"推荐 / 类型 / 覆盖概率\"是单张复式方案（方案 A）的选择；"
                                "\"多票覆盖\"是多票方案（方案 B）各票在该场选到的全部结果，不能照这一列买成一张复式。")
+        if plan.get("cold_hunt"):
+            selected_table += "\n\n" + _cold_md(plan)
         selected_table += "\n\n" + _tickets_md(plan)
         excluded_table = table(["场次", "对阵", "排除理由"],
                                [[e["seq"], e["match"], e["reason"]] for e in sel["excluded"]], "rll")
@@ -401,7 +432,7 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
         others.append(f"### 备选方案：{STRATEGY_ZH.get(name, name)}策略\n\n"
                       f"- 排除场次：{'、'.join(str(x) for x in pl['excluded_matches'])}\n"
                       f"- {pl['bet_count']} 注，{pl['total_cost']} 元；模型估计全中概率 {pl['hit_probability'] * 100:.3f}%\n\n"
-                      + _tickets_md(pl))
+                      + (_cold_md(pl) + "\n\n" if pl.get("cold_hunt") else "") + _tickets_md(pl))
     weights_src = next((p.get("ensemble_weights_source") for p in preds.values()), "—")
     used = next((p.get("weights_used") for p in preds.values() if p.get("weights_used")), {})
     model_info = (f"- 集成方式：Elo / Poisson / Dixon-Coles / 市场去水概率融合（回测学习后为对数线性池化，"

@@ -3,7 +3,7 @@ name: ren9-optimizer
 description: >
   Allocate single / double / triple selections across the nine chosen Ren9 matches under a budget,
   and compute ticket count, cost and model-estimated coverage probability. Supports conservative,
-  balanced and aggressive strategies, and plain ticket-count calculation.
+  balanced, aggressive and cold-hunting (博冷) strategies, and plain ticket-count calculation.
 license: MIT
 compatibility: Python 3.10+
 metadata:
@@ -19,7 +19,8 @@ metadata:
 
 ```bash
 python ../scripts/optimize_bet.py --strategy balanced
-python ../scripts/optimize_bet.py --all-strategies              # 三套方案
+python ../scripts/optimize_bet.py --all-strategies              # 四套方案
+python ../scripts/optimize_bet.py --strategy cold                # 博冷
 python ../scripts/optimize_bet.py --strategy aggressive --budget 200
 python ../scripts/optimize_bet.py --count "3;31;10;3;310;0;3;31;0"   # 只算注数，不联网
 ```
@@ -51,6 +52,7 @@ N = 1×2×2×1×3×1×1×2×1 = 24 注；每注 2 元 → 48 元
 | conservative 保守 | 8 注（16 元） | 3 / 0 | 0.30 | 0 | 明确场次为主，控制成本 |
 | balanced 均衡 | 32 注（64 元） | 4 / 1 | 0.25 | 0 | 兼顾概率与成本（2026-12 按真实期次回测从 24 注上调） |
 | aggressive 激进 | 256 注（512 元） | 8 / 3 | 0.05 | 0.35 | 保留部分冷门，扩大覆盖（从 128 注上调） |
+| cold 博冷 | 128 注（256 元） | 8 / 3 | 0.05 | 0 | 3 场大热门热门照买 + 加包冷门，博热门翻车（见下节） |
 
 预设在 `config/settings.yaml` 的 `strategy.presets`，可修改。
 
@@ -68,6 +70,25 @@ N = 1×2×2×1×3×1×1×2×1 = 24 注；每注 2 元 → 48 元
   全中次数反而更多（见 README 回测结果）。
 - `selections[]` 每项带 `top_ev`（首选公平EV）、`ev_verdict` / `ev_verdict_zh`（判断）、
   `cold_pick_zh` / `cold_covered`（防冷候选是否已被包住）、`ev_lambda`（该场调整后的成本厌恶）。
+
+### 博冷策略（cold）
+
+预设里 `cold_matches > 0` 即为博冷策略（`ren9/cold.py`），博的是**热门的冷**：在 9 场里挑
+`cold_matches`（默认 3）场大热门作为"博冷场"，**热门照买，再加上热门翻车的冷门结果**（双选，每张票都包含），
+其余场次在剩下的预算（注数上限 ÷ 2^K）内照常优化。普通方案常把大热门单选当胆，热门一翻车就出局；
+博冷场就是为了在这种多数彩票出局、奖金放大的期次里不出局。
+
+- 博冷场按博冷价值挑：结果价值 v = p·q^(−β)（β = `cold_prize_elasticity`，用真实奖金标定为 1.1）；
+  所包冷门 = 模型概率 ≥ `cold_min_prob`（0.15）的非热门结果里 v 最高的；博冷价值 = v(冷门) ÷ v(热门)。
+  候选条件：热门市场概率 ≥ `cold_hot_min`（0.5）；不足时用其余比赛补足（`relaxed: true`）。
+- 输出多了 `cold_hunt`：`matches[]`（`seq`、`hot_zh` 热门、`upset_zh` 博的冷门、`hot_market` /
+  `upset_market` / `upset_model`、`picks_zh`、`score` 博冷价值、`relaxed`）与 `upset_hit_probability`
+  （全中且至少一场热门翻车的模型概率）；`selections[]` 每项多 `cold_hunt` / `hot_pick_zh` / `upset_zh`。
+  其他策略 `cold_hunt` 为 null。
+- 真实期次回测（52 期，128 注）：全中 8 次，其中 4 次靠博冷场热门翻车命中（含 10,334 元一期）；
+  同样花费的激进 10 次、0 次靠热门翻车。回测没有证明博冷比激进更赚钱。
+- 只在用户明确想博冷门 / 博大奖时推荐；转述时用"第 X 场热门胜照买、加包冷门平"的口径，
+  不要说成"X 会爆冷"；说明它把覆盖从三项接近的比赛挪到了大热门的冷门上，全中次数比同样花费的激进少。
 
 ### 多票组合（默认开启）
 

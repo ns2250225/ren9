@@ -61,7 +61,7 @@ def test_pipeline_end_to_end_and_report(fake_http, zc_text, jc_text, odds_only_o
     st = pipeline.run(ctx, "report")
     rep = st["report"]
     assert rep["status"] == "ok" and rep["saved_to_history"] and rep["post_deadline"] is False
-    assert set(rep["plans"]) == {"conservative", "balanced", "aggressive"}
+    assert set(rep["plans"]) == {"conservative", "balanced", "aggressive", "cold"}
 
     for p in st["probabilities"]["matches"]:
         assert sum(p["probabilities"].values()) == pytest.approx(1.0, abs=1e-9)
@@ -70,7 +70,8 @@ def test_pipeline_end_to_end_and_report(fake_http, zc_text, jc_text, odds_only_o
 
     md = Path(rep["markdown_path"]).read_text(encoding="utf-8")
     for section in ("14 场完整分析", "推荐 9 场", "排除 5 场", "方案统计", "数据来源与更新时间", "数据缺失提醒",
-                    "模型说明与历史评估", "风险提示", "备选方案：保守策略", "备选方案：激进策略"):
+                    "模型说明与历史评估", "风险提示", "备选方案：保守策略", "备选方案：激进策略",
+                    "备选方案：博冷策略", "博冷场"):
         assert section in md
     for m in st["schedule"]["matches"]:
         assert m["home_team"] in md and m["away_team"] in md
@@ -93,7 +94,8 @@ def test_pipeline_end_to_end_and_report(fake_http, zc_text, jc_text, odds_only_o
     snap = json.loads(Path(rep["snapshot_path"]).read_text(encoding="utf-8"))
     assert snap["post_deadline"] is False and len(snap["schedule"]["matches"]) == 14
     assert len(store.latest_predictions("ren9", "26169")) == 14
-    assert {p["strategy"] for p in store.latest_plans("ren9", "26169")} == {"conservative", "balanced", "aggressive"}
+    assert {p["strategy"] for p in store.latest_plans("ren9", "26169")} == {"conservative", "balanced", "aggressive",
+                                                                               "cold"}
 
 
 def test_report_table_matches_single_compound_and_stale_plans_are_rebuilt(fake_http, zc_text, jc_text, odds_only_ok):

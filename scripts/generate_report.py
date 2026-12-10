@@ -6,7 +6,7 @@
 示例：
     python scripts/generate_report.py --date today
     python scripts/generate_report.py --date today --strategy conservative
-    python scripts/generate_report.py --date today --all-strategies          # 三套方案
+    python scripts/generate_report.py --date today --all-strategies          # 四套方案（含博冷）
     python scripts/generate_report.py --date today --matches 3,8 --refresh   # 重新分析第 3、8 场后更新报告
     python scripts/generate_report.py --date today --match 3                 # 单场详细报告
     python scripts/generate_report.py --game-type jczq                       # 竞彩足球
