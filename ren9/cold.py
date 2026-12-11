@@ -22,6 +22,11 @@
 
 博冷价值是按"模型概率 × 奖金弹性"估出来的排序依据，不是收益保证：回测没有证实模型
 比市场更会判断冷门（见 README 的 EV 检验），博冷命中靠的是冷门本身发生。
+
+与 EV 防冷规则的衔接：ev.py 判定首选为负 EV 并给出防冷候选时，若该候选的模型概率只略低于
+min_prob（不低于 min_prob × cold_min_prob_relax），把它也放进候选池按价值同台竞争——否则会出现
+第 26181 期那样的分歧：EV 已明确提示防冷方向，博冷却因 0.15 的门槛把它挡掉、包了另一个冷门，
+实际恰好在被挡掉的那个结果上出局。
 """
 from __future__ import annotations
 
@@ -38,10 +43,11 @@ def config(ps: dict) -> dict | None:
     return {"matches": k,
             "elasticity": float(ps.get("cold_prize_elasticity", 1.0)),
             "hot_min": float(ps.get("cold_hot_min", 0.5)),
-            "min_prob": float(ps.get("cold_min_prob", 0.15))}
+            "min_prob": float(ps.get("cold_min_prob", 0.15)),
+            "min_prob_relax": float(ps.get("cold_min_prob_relax", 0.0))}
 
 
-def profile(p: dict, q: dict | None, cfg: dict) -> dict:
+def profile(p: dict, q: dict | None, cfg: dict, ev: dict | None = None) -> dict:
     """某一场的博冷画像：热门、所包冷门、博冷价值、是否满足候选条件。"""
     has_market = bool(q)
     q = q or p
@@ -51,11 +57,19 @@ def profile(p: dict, q: dict | None, cfg: dict) -> dict:
     # 所包冷门：达到 min_prob 的非热门结果里价值最高的（都达不到时在两个非热门里取，候选条件不满足）
     others = [o for o in OUTCOMES if o != hot]
     pool = [o for o in others if p[o] >= cfg["min_prob"]] or others
+    # EV 防冷候选兜底：负 EV 时 ev.py 给出的防冷候选若只略低于 min_prob，也放进候选池参与竞争
+    ev_relaxed = None
+    cold = (ev or {}).get("cold_pick") if isinstance(ev, dict) else None
+    relax = cfg.get("min_prob_relax", 0.0)
+    if cold and relax > 0 and cold["outcome"] in others and cold["outcome"] not in pool \
+            and cfg["min_prob"] * relax <= p[cold["outcome"]] < cfg["min_prob"]:
+        pool = pool + [cold["outcome"]]
+        ev_relaxed = cold["outcome"]
     upset = max(pool, key=lambda o: (value[o], -OUTCOMES.index(o)))
     why = []
     if q[hot] < cfg["hot_min"]:
         why.append(f"热门市场概率 {q[hot]:.0%} 低于 {cfg['hot_min']:.0%}，算不上大热门")
-    if p[upset] < cfg["min_prob"]:
+    if p[upset] < cfg["min_prob"] and upset != ev_relaxed:
         why.append(f"冷门{OUTCOME_ZH[upset]}的模型概率 {p[upset]:.0%} 低于 {cfg['min_prob']:.0%}")
     picks = [o for o in OUTCOMES if o in (hot, upset)]
     return {
@@ -68,6 +82,7 @@ def profile(p: dict, q: dict | None, cfg: dict) -> dict:
         "picks": picks, "picks_zh": picks_zh(picks),
         "score": round(value[upset] / max(value[hot], 1e-12), 4),
         "eligible": not why, "ineligible_reason": "；".join(why) or None,
+        "upset_ev_relaxed": upset == ev_relaxed,
     }
 
 
@@ -78,6 +93,6 @@ def assign(matches: list[dict], cfg: dict, max_bets: int) -> dict[int, dict]:
     每个博冷场是双选，注数翻倍：博冷场数不超过 log2(注数上限)，并至少保留一场普通比赛。
     """
     k = min(cfg["matches"], max(len(matches) - 1, 0), int(math.log2(max(max_bets, 1)) + 1e-9))
-    profs = [profile(m["probabilities"], m.get("market"), cfg) for m in matches]
+    profs = [profile(m["probabilities"], m.get("market"), cfg, m.get("ev")) for m in matches]
     order = sorted(range(len(matches)), key=lambda i: (not profs[i]["eligible"], -profs[i]["score"], i))
     return {i: {**profs[i], "relaxed": not profs[i]["eligible"]} for i in order[:k]}

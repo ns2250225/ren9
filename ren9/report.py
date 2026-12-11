@@ -265,7 +265,8 @@ def _tickets_md(plan: dict) -> str:
     tickets = plan.get("tickets") or []
     if not tickets:
         return ""
-    rows = [[f"票 {t['no']}", t["picks"], t["bet_count"], f"{t['cost']:.0f}", f"{t['hit_probability'] * 100:.3f}%"]
+    rows = [[f"票 {t['no']}" + ("（保险票）" if t.get("insurance") else ""), t["picks"], t["bet_count"],
+             f"{t['cost']:.0f}", f"{t['hit_probability'] * 100:.3f}%"]
             for t in tickets]
     head = ["票号", "9 场选择（场次:结果）", "注数", "金额(元)", "全中概率"]
     alt = plan.get("compound_alternative")

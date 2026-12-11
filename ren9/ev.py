@@ -32,6 +32,7 @@ def config() -> dict:
         "negative": float(c.get("negative", -0.01)),
         "cold_min": float(c.get("cold_min", 0.05)),
         "lambda_per_ev": float(c.get("lambda_per_ev", 4.0)),
+        "lambda_positive_scale": float(c.get("lambda_positive_scale", 0.0)),
         "lambda_min": float(c.get("lambda_min", 0.05)),
         "lambda_max": float(c.get("lambda_max", 1.5)),
         "double_ev_weight": float(c.get("double_ev_weight", 0.5)),
@@ -91,16 +92,20 @@ def compute(probabilities: dict, market: dict | None, sources: list[dict]) -> di
 
 
 def lambda_for(ev: dict | None, base_lambda: float, cfg: dict | None = None) -> float:
-    """该场的成本厌恶 λ：首选 EV 越负越倾向双选/全选防冷，越正越倾向单选。
+    """该场的成本厌恶 λ：首选 EV 越负越倾向双选/全选防冷。
 
     λ_i = base + lambda_per_ev × 首选公平EV，截断到 [lambda_min, lambda_max]；
     没有 EV（无赔率）的比赛用策略基础 λ。
+    正 EV 原本按同一公式抬升 λ（更倾向单选），但复盘与回测都没有证实"模型比市场更看好"的
+    首选更准（见 README 的 EV 检验，第 26177 期两场强正 EV 单选全部漏掉），抬升反而把双选
+    保险挤掉，所以默认 lambda_positive_scale = 0：正 EV 不再抬升 λ；设 1.0 恢复原行为。
     """
     cfg = cfg or config()
     top_ev = (ev or {}).get("top_ev")
     if top_ev is None:
         return base_lambda
-    return round(min(max(base_lambda + cfg["lambda_per_ev"] * top_ev, cfg["lambda_min"]), cfg["lambda_max"]), 4)
+    effective = top_ev if top_ev < 0 else top_ev * cfg["lambda_positive_scale"]
+    return round(min(max(base_lambda + cfg["lambda_per_ev"] * effective, cfg["lambda_min"]), cfg["lambda_max"]), 4)
 
 
 def boosted_value(p: float, q: float, alpha: float, ev_o: float | None, evw: float) -> float:

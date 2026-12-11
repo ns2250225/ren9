@@ -15,7 +15,7 @@ from datetime import date, timedelta
 
 from models import ensemble
 from ren9 import ev as ev_mod, optimizer
-from ren9.common import CODE_OUTCOME, data_sources, now_iso
+from ren9.common import CODE_OUTCOME, OUTCOME_ZH, data_sources, now_iso
 from ren9.risk import closeness
 from ren9.review import TAX_RATE, TAX_THRESHOLD
 from ren9.selector import probability_score
@@ -27,6 +27,7 @@ from providers.base import ProviderError
 COMPETITION_ALIAS = {"瑞超": "瑞典超", "英联赛杯": "英联杯", "国际赛": "友谊赛"}
 HIST_MODELS = ("elo", "poisson", "dixon_coles")
 STRATEGIES = ("conservative", "balanced", "aggressive", "cold")
+_UPSET_CODE = {v: k for k, v in OUTCOME_ZH.items()}
 
 
 def fetch(count: int = 100, refresh: bool = False) -> list[dict]:
@@ -194,6 +195,17 @@ def _ticket_wins(ticket: dict, outcomes: dict, void: set) -> bool:
     return all(s["seq"] in void or outcomes.get(s["seq"]) in s["picks"] for s in ticket["selections"])
 
 
+def _ticket_winning_bets(ticket: dict, void: set) -> int:
+    """全中票的中奖注数：复式票拆成的单注里只有与赛果完全一致的单注中奖——
+    无无效场次时为 1 注；有无效场次时该场所有选项都算中，
+    中奖注数 = 无效场次所选选项数的乘积。"""
+    n = 1
+    for s in ticket["selections"]:
+        if s["seq"] in void:
+            n *= len(s["picks"])
+    return n
+
+
 def _after_tax(amount: float) -> float:
     return amount * (1 - TAX_RATE) if amount > TAX_THRESHOLD else amount
 
@@ -207,7 +219,8 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
     with_ev=False 时比赛不带 EV，用于对照 EV 防冷规则的影响。
     """
     res = {s: {"hits": 0, "bets": 0, "tickets": 0, "est": 0.0, "compound_hits": 0, "compound_bets": 0,
-               "cost": 0.0, "cost_prize": 0.0, "payout": 0.0, "prize_periods": 0} for s in STRATEGIES}
+               "cost": 0.0, "cost_prize": 0.0, "payout": 0.0, "prize_periods": 0, "upset_hits": 0}
+           for s in STRATEGIES}
     periods_out: list[dict] = []
     skipped: list[dict] = []
     coverage: dict[str, dict] = {}
@@ -275,11 +288,15 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
         for s in STRATEGIES:
             plan = optimizer.optimize(matches, s)
             wins = [t for t in plan["tickets"] if _ticket_wins(t, outcomes, void)]
-            winning_bets = sum(t["bet_count"] for t in wins)
+            winning_bets = sum(_ticket_winning_bets(t, void) for t in wins)
             payout = winning_bets * _after_tax(amount) if amount else None
+            # 博冷：命中且至少一场博冷场打出所包冷门（热门翻车）——高奖金期的命中来源
+            upset_hit = bool(wins) and any(outcomes.get(h["seq"]) == _UPSET_CODE.get(h.get("upset_zh"))
+                                           for h in (plan.get("cold_hunt") or {}).get("matches", []))
             single = plan if plan["mode"] == "compound" else optimizer.optimize(matches, s, max_tickets=1)
             v = res[s]
             v["hits"] += 1 if wins else 0
+            v["upset_hits"] += 1 if upset_hit else 0
             v["bets"] += plan["bet_count"]
             v["tickets"] += len(plan["tickets"])
             v["est"] += plan["hit_probability"]
@@ -293,6 +310,7 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
             row["strategies"][s] = {
                 "bet_count": plan["bet_count"], "cost": plan["total_cost"], "hit": bool(wins),
                 "winning_bets": winning_bets, "payout_after_tax": payout,
+                "upset_hit": upset_hit,
                 "roi": round((payout - plan["total_cost"]) / plan["total_cost"], 4)
                 if payout is not None and plan["total_cost"] else None,
             }
@@ -302,6 +320,7 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
     strategies = {}
     for s, v in res.items():
         strategies[s] = {"periods": n, "hits": v["hits"], "hit_rate": round(v["hits"] / n, 4) if n else None,
+                         "upset_hits": v["upset_hits"],
                          "estimated_hit_rate": round(v["est"] / n, 4) if n else None,
                          "avg_bets": round(v["bets"] / n, 2) if n else 0,
                          "avg_tickets": round(v["tickets"] / n, 2) if n else 0,
@@ -324,6 +343,7 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
                      "by_competition": dict(sorted(coverage.items(), key=lambda kv: -kv[1]["total"]))},
         "warnings": mismatches[:30],
         "note": "概率为 walk-forward 回测值（拟合数据早于比赛日期）；集成参数与筛选权重为当前学习配置。"
-                "杯赛/国际赛等无法回放的比赛跳过；奖金为官方公布的任九单注奖金（税后），ROI 仅统计有奖金的期次。",
+                "杯赛/国际赛等无法回放的比赛跳过；奖金为官方公布的任九单注奖金（税后），ROI 仅统计有奖金的期次。"
+                "中奖注数按任九规则计算：复式票全中时只有与赛果完全一致的单注中奖（无无效场次为 1 注）。",
         "generated_at": now_iso(),
     }

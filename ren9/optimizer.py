@@ -22,6 +22,14 @@
 多票组合（策略预设 max_tickets > 1 时启用）：同样的预算拆成几张互不重叠的复式票（见 portfolio.py），
 去掉单张复式里概率极低的组合，换成概率更高的组合。多票方案的全中概率更高时采用多票方案，
 并保留单张复式的结果（compound_alternative）供对照。
+
+平局保险票（策略预设 insurance_matches > 0 且采用多票方案时启用）：多票的分叉树只覆盖模型
+最不确定的场；大热门在所有票里都是单选——复盘显示漏掉的结果一半以上是大热门的平局，一旦打出，
+所有票同时出局（第 26169 期曼城、26181 期比尔森都差这一场）。保险票 = 把主票里概率最低的
+"边际票"（覆盖的组合概率最小）换掉：全部 9 场按模型首选打底，把漏场风险最高的 1~2 张共同单选
+升双选（补概率次高的结果，强热门通常是平），专门覆盖"大热门翻车、其他场次照常打出"的救场场景。
+其余主票原样保留、总注数不超预算；保险票概率不高于被换掉的边际票时不换。它是定向保险而非覆盖
+效率最优，与主票在全首选组合上必然重叠。
 """
 from __future__ import annotations
 
@@ -34,7 +42,7 @@ from ren9 import portfolio
 from ren9.common import OUTCOMES, OUTCOME_ZH, now_iso, picks_zh, settings
 
 
-VERSION = 5          # 方案结构或优化逻辑变化时加 1，已保存的方案会自动重算
+VERSION = 6          # 方案结构或优化逻辑变化时加 1，已保存的方案会自动重算
 
 
 def fingerprint() -> str:
@@ -139,6 +147,35 @@ def _ticket(no: int, matches: list[dict], picks: list[list[str]], unit: float, p
                             "type": ("单选", "双选", "全选")[len(pk) - 1]} for m, pk in zip(matches, picks)]}
 
 
+def _insurance_ticket(matches: list[dict], tickets: list[dict], k: int, unit: float) -> dict | None:
+    """平局保险票：全部 9 场按模型首选打底，把最可能漏的共同单选升双选（补概率次高的结果）。
+
+    "共同单选" = 在所有主票里都只有首选一个结果的场次（多票分叉没覆盖到的、通常是大热门）；
+    按漏场概率（1 − 首选概率）从高到低挑 k 场。共同单选不足 k 场时，用主票里分叉过的场次按
+    次选概率补足（与主票重叠更多，救场价值也打折扣）。补的结果是概率次高项，不是 EV 防冷候选
+    ——保险票保的是"打出次概率"这一类滑落，强热门的滑落大头是平局。
+    生成的票与某张主票完全相同时返回 None（纯重复，没有保险价值）。
+    """
+    n = len(matches)
+    probs = [m["probabilities"] for m in matches]
+    core = [max(OUTCOMES, key=lambda o: (p[o], -OUTCOMES.index(o))) for p in probs]
+    second = [max((o for o in OUTCOMES if o != c), key=lambda o: (p[o], -OUTCOMES.index(o)))
+              for p, c in zip(probs, core)]
+    branched = {j for t in tickets for j, s in enumerate(t["selections"]) if len(s["picks"]) > 1}
+    # 主票共同单选优先（它们滑落时所有主票同时出局，保险价值最高），其余按次选概率补位
+    order = sorted(range(n), key=lambda i: (i in branched, -probs[i][second[i]]))
+    insured = order[:min(k, n)]
+    picks = [[core[i]] if i not in insured else [core[i], second[i]] for i in range(n)]
+    if any(picks == [s["picks"] for s in t["selections"]] for t in tickets):
+        return None
+    prob = 1.0
+    for p, pk in zip(probs, picks):
+        prob *= sum(p[o] for o in pk)
+    ticket = _ticket(len(tickets) + 1, matches, picks, unit, prob)
+    ticket["insurance"] = True
+    return ticket
+
+
 def optimize(matches: list[dict], strategy: str = "balanced", budget: float | None = None,
              max_tickets: int | None = None) -> dict:
     """matches: 选中的 9 场，每项含 seq / home_team / away_team / probabilities / market(可无) / risk_level，
@@ -195,6 +232,7 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
     mode = "compound"
 
     # 多票组合：同样的预算拆成几张互不重叠的复式票
+    ins_k = int(ps.get("insurance_matches", 0) or 0) if not ccfg else 0
     max_tk = int(ps.get("max_tickets", 1) if max_tickets is None else max_tickets)
     if max_tk > 1 and free_bets > 1:
         pf = portfolio.optimize([matches[i]["probabilities"] for i in free], free_bets, max_tk,
@@ -207,6 +245,21 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
                 tickets.append(_ticket(no, matches, picks, unit, t["probability"] * fixed_cover))
             hit = pf["hit_probability"] * fixed_cover
             mode = "tickets"
+            # 平局保险票：多票分叉只覆盖模型最不确定的场，大热门在所有票里都是单选，热门一翻车
+            # 全部主票同时出局。把主票里概率最低的"边际票"（覆盖的组合概率最小）换成保险票——
+            # 其余主票原样保留、总注数不超预算。保险票以首选打底、把漏场风险最高的共同单选升
+            # 双选；只有当它的概率高于被换掉的边际票时才换（否则主票原样保留）。
+            if ins_k > 0 and len(tickets) >= 2:
+                worst = min(tickets, key=lambda t: t["hit_probability"])
+                k_eff = min(ins_k, worst["bet_count"].bit_length() - 1)     # 保险票注数 ≤ 边际票注数
+                if k_eff >= 1:
+                    kept = [t for t in tickets if t is not worst]
+                    ins = _insurance_ticket(matches, kept, k_eff, unit)
+                    if ins and ins["hit_probability"] > worst["hit_probability"]:
+                        for no, t in enumerate(kept, 1):
+                            t["no"] = no
+                        tickets = kept + [ins]
+                        hit += ins["hit_probability"] - worst["hit_probability"]
 
     # 逐场推荐 = 单张复式方案的选择（类型、覆盖概率、单选/双选/全选场数都按它计算，
     # 与 compound_alternative 一致）。多票方案在该场覆盖到的全部结果另存在 tickets_picks，
@@ -243,13 +296,17 @@ def optimize(matches: list[dict], strategy: str = "balanced", budget: float | No
         "hit_probability": round(hit, 6),
         "all_singles_hit_probability": round(singles_hit, 6),
         "params": {"cost_aversion": lam, "cold_alpha": alpha, "max_doubles": max_d, "max_triples": max_t,
-                   "max_tickets": max_tk, "ev_lambda_per_ev": ecfg["lambda_per_ev"],
+                   "max_tickets": max_tk, "insurance_matches": int(ps.get("insurance_matches", 0) or 0),
+                   "ev_lambda_per_ev": ecfg["lambda_per_ev"],
                    "double_ev_weight": evw, **({"cold": ccfg} if ccfg else {})},
         # 博冷策略：本期的博冷场（热门照买、加包冷门的场次）；其他策略为 None
         "cold_hunt": _cold_summary(matches, selections, hunts, hit) if ccfg else None,
         "note": (COLD_NOTE if ccfg else "") +
                 "多选会提高组合覆盖率，但成本同比例增加，并不代表一定提高最终收益。"
-                "负EV场次按 EV 防冷规则优先双选（见报告 EV 列），EV 为模型估计，不是价值保证。",
+                "负EV场次按 EV 防冷规则优先双选（见报告 EV 列），EV 为模型估计，不是价值保证。"
+                + ("含一张平局保险票（由主票中概率最低的边际票换出）：全部场次按首选打底、把漏场风险"
+                   "最高的共同单选升双选，专门覆盖大热门翻车、其余照常打出的场景；保险票与主票部分重叠。"
+                   if ins_k > 0 else ""),
     }
 
 
@@ -268,7 +325,8 @@ def _cold_summary(matches: list[dict], selections: list[dict], hunts: dict, hit:
                      "hot_market": h["hot_market"], "hot_model": h["hot_model"],
                      "upset_zh": h["upset_zh"], "upset_market": h["upset_market"], "upset_model": h["upset_model"],
                      "picks_zh": s["picks_zh"], "coverage": s["coverage"], "score": h["score"],
-                     "relaxed": h["relaxed"], "relaxed_reason": h["ineligible_reason"] if h["relaxed"] else None})
+                     "relaxed": h["relaxed"], "relaxed_reason": h["ineligible_reason"] if h["relaxed"] else None,
+                     "upset_ev_relaxed": bool(h.get("upset_ev_relaxed"))})
     return {"matches": rows, "count": len(rows),
             # 全中概率里"至少一场博冷场打出冷门"的部分——高奖金期的命中概率
             "upset_hit_probability": round(hit * (1 - hot_share), 6) if rows else 0.0,

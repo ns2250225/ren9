@@ -5,8 +5,8 @@ display_name: 足彩任九智能推荐分析
 display_name_en: Ren9 Analyst
 description_zh: >
   自动获取中国体彩传统足彩任选9场的官方14场赛单，采集公开数据，用 Elo / Poisson / Dixon-Coles /
-  市场赔率融合计算胜平负概率与期望值（EV），评估风险，从14场中筛选9场，按"正EV倾向单选、负EV双选防冷"
-  优化单选与双选组合，生成分析报告并在开奖后复盘。同时支持竞彩足球胜平负、让球胜平负。
+  市场赔率融合计算胜平负概率与期望值（EV），评估风险，从14场中筛选9场，按"负EV双选防冷"并拆成
+  多票组合加平局保险票优化单选与双选组合，生成分析报告并在开奖后复盘。同时支持竞彩足球胜平负、让球胜平负。
   仅做数据分析，不保证命中或盈利，不代购彩票。
 description_en: >
   Fetches the official 14-match coupon of China Sports Lottery Ren9 (pick 9 of 14), collects free public
@@ -130,7 +130,7 @@ python scripts/generate_report.py --date today --period 26169
 3. **概率不是保证**：`probabilities` 是模型估计；`model_confidence` 是模型一致性指标，
    不是命中概率，两者要分开说；`hit_probability` 是假设各场独立的估计值。
 4. **EV 的含义与用法**：EV 是模型概率相对市场赔率的偏差（公平EV = 模型概率 / 市场去水概率 − 1，
-   剔除了机构水位）。首选 EV 为正或越高，说明模型比市场越看好该结果，按规则倾向单选；
+   剔除了机构水位）。首选 EV 为正说明模型比市场更看好该结果（仅作标记，不再因此强制单选）；
    首选 EV 为负（低于 `ev.negative` 阈值）说明市场比模型更不看好首选，该场应双选防冷，
    双选优先包住 EV 最高的防冷候选（报告 `cold_pick`）。注意：EV 是模型估计，回测没有证实被标为正 EV 的
    结果更常打出（见报告"模型说明与历史评估"里的 EV 检验），转述时不要说成"更可能打出"或"必出"；

@@ -79,10 +79,12 @@ def test_lambda_for_shifts_with_ev_and_clamps():
     cfg = ev.config()
     assert ev.lambda_for(None, 0.25, cfg) == 0.25                 # 无 EV 用基础 λ
     low = ev.lambda_for({"top_ev": -0.10}, 0.25, cfg)
-    high = ev.lambda_for({"top_ev": 0.10}, 0.25, cfg)
-    assert low < 0.25 < high                                      # 负EV更愿意双选，正EV更倾向单选
+    assert low < 0.25                                             # 负EV更愿意双选
+    assert ev.lambda_for({"top_ev": 0.10}, 0.25, cfg) == 0.25     # 正EV默认不抬升 λ（lambda_positive_scale=0）
+    old_cfg = {**cfg, "lambda_positive_scale": 1.0}               # 设 1.0 恢复对称的原行为
+    assert ev.lambda_for({"top_ev": 0.10}, 0.25, old_cfg) > 0.25
     assert ev.lambda_for({"top_ev": -1.0}, 0.25, cfg) == cfg["lambda_min"]
-    assert ev.lambda_for({"top_ev": 9.0}, 0.25, cfg) == cfg["lambda_max"]
+    assert ev.lambda_for({"top_ev": 9.0}, 0.25, old_cfg) == cfg["lambda_max"]
 
 
 def test_boosted_value_only_lifts_positive_ev():
@@ -205,19 +207,21 @@ def _match(seq, probs, ev_fair):
     return m
 
 
-def test_negative_ev_match_gets_double_positive_stays_single():
-    """同样的概率，首选负EV的场被双选防冷；正EV的场保持单选（保守策略，无全选）。"""
+def test_negative_ev_match_gets_double_positive_ev_no_longer_forces_single():
+    """同样的概率，首选负EV的场被双选防冷；正EV不再抬升 λ（lambda_positive_scale=0，
+    与无 EV 的场一致，不再强制单选——26177 期两场强正EV单选漏掉后取消的规则）。"""
     probs = {"win": 0.55, "draw": 0.25, "loss": 0.20}
     neg = _match(9, probs, {"win": -0.10, "draw": 0.0, "loss": 0.05})
     pos = _match(9, probs, {"win": 0.10, "draw": 0.0, "loss": -0.05})
     plan_neg = optimizer.optimize(_clear_matches() + [neg], "conservative")
     plan_pos = optimizer.optimize(_clear_matches() + [pos], "conservative")
-    assert plan_neg["doubles"] == 1 and plan_pos["doubles"] == 0
+    assert plan_neg["doubles"] == 1
     by = {s["seq"]: s for s in plan_neg["selections"]}
     assert by[9]["type"] == "双选" and by[9]["top_ev"] == pytest.approx(-0.10)
-    # 该场的成本厌恶被 EV 调整：负EV 低于基础 λ，正EV 高于基础 λ
+    # 负EV 低于基础 λ；正EV 的 λ 等于基础 λ（不再高于）
     base_lam = plan_neg["params"]["cost_aversion"]
-    assert plan_neg["selections"][8]["ev_lambda"] < base_lam < plan_pos["selections"][8]["ev_lambda"]
+    assert plan_neg["selections"][8]["ev_lambda"] < base_lam
+    assert plan_pos["selections"][8]["ev_lambda"] == base_lam
 
 
 def test_cold_high_ev_outcome_preferred_in_double():

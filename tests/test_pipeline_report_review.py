@@ -207,9 +207,10 @@ def test_review_matches_official_results_and_real_roi(fake_http, draw_text):
     plan = r["plans"][0]
     assert plan["all_nine_hit"] and plan["hits"] == 9
     assert plan["cost"] == plan["bet_count"] * 2
-    # ROI 用官方真实奖金（3660 元，低于 1 万元免税）与真实成本；复式（第 2 场双选）全中 = 2 注全中
-    assert plan["prize_per_bet"] == 3660.0 and plan["winning_bets"] == plan["bet_count"] == 2
-    assert plan["roi"] == pytest.approx((2 * 3660 - plan["cost"]) / plan["cost"], abs=1e-3)
+    # ROI 用官方真实奖金（3660 元，低于 1 万元免税）与真实成本；复式（第 2 场双选）全中
+    # 只中与赛果一致的那 1 注（任九无无效场次时复式全中 = 1 注）
+    assert plan["prize_per_bet"] == 3660.0 and plan["bet_count"] == 2 and plan["winning_bets"] == 1
+    assert plan["roi"] == pytest.approx((3660 - plan["cost"]) / plan["cost"], abs=1e-3)
     agg = review.aggregate("ren9")
     assert agg["period_count"] == 1 and agg["strategies"]["balanced"]["all_nine_hits"] == 1
     assert agg["calibration"] and agg["top_pick_buckets"]
@@ -234,7 +235,7 @@ def test_review_void_match_counts_as_hit_for_every_pick(fake_http, draw_text):
     r = review.review_ren9("26168")
     plan = r["plans"][0]
     assert r["void_matches"] == [2] and r["metrics"]["n"] == 13
-    assert plan["all_nine_hit"] and plan["winning_bets"] == 2          # 双选的两注都中
+    assert plan["all_nine_hit"] and plan["winning_bets"] == 2          # 无效场次双选：两注都算中
 
 
 def test_review_pending_and_missing(fake_http, draw_text):

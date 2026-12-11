@@ -213,9 +213,14 @@ def test_multi_ticket_plan_is_disjoint_within_budget_and_beats_single_compound(s
     matches = _nine()
     plan = optimizer.optimize(matches, strategy)
     single = optimizer.optimize(matches, strategy, max_tickets=1)
-    assert plan["mode"] == "tickets" and 1 < len(plan["tickets"]) <= plan["params"]["max_tickets"]
+    ins = [t for t in plan["tickets"] if t.get("insurance")]
+    dp = [t for t in plan["tickets"] if not t.get("insurance")]
+    assert plan["mode"] == "tickets" and 1 < len(dp) <= plan["params"]["max_tickets"]
+    assert len(ins) <= 1     # 保险票按条件换入（换出边际票仅当保险票概率更高时），不强制出现
     combos = _covered(plan)
-    assert len(combos) == len(set(combos)) == plan["bet_count"] <= plan["max_bets"]     # 各票互不重叠
+    dp_combos = [c for t in dp for c in itertools.product(*[s["picks"] for s in t["selections"]])]
+    assert len(dp_combos) == len(set(dp_combos)) == sum(t["bet_count"] for t in dp)     # 主票互不重叠
+    assert len(combos) == plan["bet_count"] <= plan["max_bets"]                          # 保险票允许与主票部分重叠
     assert plan["bet_count"] == sum(t["bet_count"] for t in plan["tickets"])
     assert plan["total_cost"] == plan["bet_count"] * plan["unit_price"] == sum(t["cost"] for t in plan["tickets"])
     prob = sum(math.prod(m["probabilities"][o] for m, o in zip(matches, c)) for c in combos)
