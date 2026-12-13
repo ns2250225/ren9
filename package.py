@@ -2,6 +2,7 @@
 """把 Skill 打包成上传用的 zip：只包含 根目录/二级目录/文件 两级结构。
 
 运行时数据（data/）、缓存、虚拟环境、备份/临时文件等不进包；data/ 会在首次运行时自动创建。
+发布包包含按策略分别选场的回测实现，以及暴冷预警与博冷联动说明。
 打包前会检查 REQUIRED 里的核心文件是否齐全，缺任何一个都直接报错，不生成残缺的包；
 ren9 / models / providers / scripts / skills 里的运行文件也必须列进 REQUIRED（新增模块或脚本后
 同样会提示补全），清单不会悄悄失去保护。
@@ -130,6 +131,7 @@ def main() -> None:
     if bad:
         raise SystemExit("策略清单不一致，停止打包（新增策略后要同时接进这些地方）：\n  " + "\n  ".join(bad))
     dirs = sorted({f.split("/")[0] for f in files if "/" in f})
+    print("发布版本：2026-12-13（联合选场与成本扫描）")
     print(f"{len(files)} 个文件，二级目录：{', '.join(dirs)}")
     print("策略：" + " / ".join(f"{k}（{v}）" for k, v in _strategy_names().items()))
     if LEARNED in files:

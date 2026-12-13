@@ -15,7 +15,7 @@ from datetime import date, timedelta
 
 from models import ensemble
 from ren9 import cold as cold_mod, ev as ev_mod, optimizer
-from ren9.common import CODE_OUTCOME, OUTCOME_ZH, data_sources, now_iso
+from ren9.common import CODE_OUTCOME, OUTCOME_ZH, data_sources, now_iso, settings
 from ren9.risk import closeness
 from ren9.review import TAX_RATE, TAX_THRESHOLD
 from ren9.selector import probability_score
@@ -182,12 +182,16 @@ def _fair(market: dict) -> dict:
     return {"fair_probability": {"home": market["win"], "draw": market["draw"], "away": market["loss"]}}
 
 
-def _selection_score(p: dict, rec_probs: dict, sel_w: dict) -> float:
+def _selection_score(p: dict, rec_probs: dict, sel_w: dict, strategy: str | None = None, alert: dict | None = None) -> float:
     """与实盘筛选同一套打分：概率优势 + 模型一致性 − 风险。"""
     agr = ensemble.agreement(rec_probs)
-    return (sel_w["probability"] * probability_score(p)
-            + sel_w["agreement"] * (0.5 if agr is None else agr)
-            - sel_w["risk"] * closeness(p))
+    score = (sel_w["probability"] * probability_score(p)
+             + sel_w["agreement"] * (0.5 if agr is None else agr)
+             - sel_w["risk"] * closeness(p))
+    # 组合回测按策略预算分别选场。暴冷策略对预警场做轻量加权，避免把所有策略锁在同一组 9 场。
+    if strategy == "cold" and alert:
+        score += {"HIGH": 0.12, "MEDIUM": 0.06, "WATCH": 0.02}.get(alert.get("level"), 0.0)
+    return score
 
 
 def _ticket_wins(ticket: dict, outcomes: dict, void: set) -> bool:
@@ -273,22 +277,28 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
                             "unplayable": unplayable})
             continue
 
-        scored = [(_selection_score(e["probabilities"], e["rec_probs"], sel_w), i) for i, e in enumerate(entries)]
-        chosen = sorted(i for _, i in sorted(scored, reverse=True)[:9])
-        matches = [{"seq": k + 1, "home_team": entries[i]["home_team"], "away_team": entries[i]["away_team"],
-                    "probabilities": entries[i]["probabilities"], "market": entries[i]["market"],
-                    "ev": entries[i]["ev"], "cold_alert": entries[i].get("cold_alert")}
-                   for k, i in enumerate(chosen)]
-        outcomes = {k + 1: entries[i]["outcome"] for k, i in enumerate(chosen)}
-        void = {k + 1 for k, i in enumerate(chosen) if entries[i]["outcome"] is None}
+        # 默认以均衡策略选场用于期次摘要。每套策略随后按自身权重和预算重新选 9 场，
+        # 使成本与覆盖目标真正联动。
         amount = (draw.get("ren9_prize") or {}).get("amount")
         row = {"period": draw["period"], "draw_date": draw.get("draw_date"), "total": len(draw["results"]),
-               "playable": len(entries), "prize_amount": amount, "void_seqs": sorted(void),
-               "selected": [{"seq": k + 1,
-                             "match": f"{entries[i]['home_team']} vs {entries[i]['away_team']}",
-                             "actual": entries[i]["outcome"] or "void"} for k, i in enumerate(chosen)],
-               "unplayable": unplayable, "strategies": {}}
+               "playable": len(entries), "prize_amount": amount, "void_seqs": [],
+               "selected": [], "unplayable": unplayable, "strategies": {}}
         for s in STRATEGIES:
+            sw = dict(settings().get("strategy", {}).get("presets", {}).get(s, {}).get("score_weights") or sel_w)
+            scored = [(_selection_score(e["probabilities"], e["rec_probs"], sw, s, e.get("cold_alert")), i)
+                      for i, e in enumerate(entries)]
+            chosen = sorted(i for _, i in sorted(scored, reverse=True)[:9])
+            matches = [{"seq": k + 1, "home_team": entries[i]["home_team"], "away_team": entries[i]["away_team"],
+                        "probabilities": entries[i]["probabilities"], "market": entries[i]["market"],
+                        "ev": entries[i]["ev"], "cold_alert": entries[i].get("cold_alert")}
+                       for k, i in enumerate(chosen)]
+            outcomes = {k + 1: entries[i]["outcome"] for k, i in enumerate(chosen)}
+            void = {k + 1 for k, i in enumerate(chosen) if entries[i]["outcome"] is None}
+            if s == "balanced":
+                row["void_seqs"] = sorted(void)
+                row["selected"] = [{"seq": k + 1,
+                                     "match": f"{entries[i]['home_team']} vs {entries[i]['away_team']}",
+                                     "actual": entries[i]["outcome"] or "void"} for k, i in enumerate(chosen)]
             plan = optimizer.optimize(matches, s)
             wins = [t for t in plan["tickets"] if _ticket_wins(t, outcomes, void)]
             winning_bets = sum(_ticket_winning_bets(t, void) for t in wins)
