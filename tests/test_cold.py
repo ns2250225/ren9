@@ -52,6 +52,31 @@ def test_profile_keeps_the_favourite_and_adds_the_upset():
     assert not lock["eligible"] and "冷门" in lock["ineligible_reason"]
 
 
+def test_alert_marks_model_market_conflict_as_high_and_exposes_reason():
+    p = {"win": 0.30, "draw": 0.30, "loss": 0.40}
+    q = {"win": 0.65, "draw": 0.25, "loss": 0.10}
+    alert = cold.alert_profile(p, q, _cfg())
+    assert alert["level"] == "HIGH"
+    assert alert["market_favorite"] == "win"
+    assert alert["model_top"] == "loss"
+    assert alert["alert_outcome"] == "loss"
+    assert "冲突" in "；".join(alert["reasons"])
+
+
+def test_alert_priority_is_used_before_cold_value():
+    plain = {"seq": 1, "home_team": "H1", "away_team": "A1",
+             "probabilities": {"win": 0.55, "draw": 0.25, "loss": 0.20},
+             "market": {"win": 0.60, "draw": 0.25, "loss": 0.15}}
+    flagged = {"seq": 2, "home_team": "H2", "away_team": "A2",
+               "probabilities": {"win": 0.30, "draw": 0.30, "loss": 0.40},
+               "market": {"win": 0.65, "draw": 0.25, "loss": 0.10}}
+    third = {"seq": 3, "home_team": "H3", "away_team": "A3",
+             "probabilities": {"win": 0.50, "draw": 0.30, "loss": 0.20},
+             "market": {"win": 0.55, "draw": 0.30, "loss": 0.15}}
+    hunts = cold.assign([plain, flagged, third], _cfg(), 4)
+    assert 1 in hunts and hunts[1]["alert_level"] == "HIGH"
+
+
 def test_hunted_matches_are_favourite_plus_upset_on_every_ticket():
     matches = _nine(0.05)
     plan = optimizer.optimize(matches, "cold")

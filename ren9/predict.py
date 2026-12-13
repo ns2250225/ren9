@@ -16,6 +16,7 @@ from models import elo as elo_model
 from models import ensemble
 from models.dixon_coles import DixonColesModel
 from models.poisson import PoissonModel, calibrate_matrix, handicap_probs
+from ren9 import cold as cold_mod
 from ren9 import ev as ev_mod
 from ren9 import form, history, lineup
 from ren9.common import OUTCOMES, data_sources, model_weights, now_iso, rnd, settings
@@ -231,6 +232,15 @@ def predict_match(m: dict, td: dict | None, od: dict | None, sched_official: boo
     )
     # 期望值 EV：模型概率相对市场赔率的偏差，用于"单选打出 / 双选防冷"判断（见 ren9/ev.py）
     out["ev"] = ev_mod.compute(final, (od or {}).get("market"), (od or {}).get("sources") or [])
+    # 暴冷预警与博冷策略共用同一套赛前概率和市场快照。预警只作为覆盖优先级信号，
+    # 不改变基础概率，也不把 EV 当成赛果保证。
+    cold_ps = settings().get("strategy", {}).get("presets", {}).get("cold", {})
+    cold_cfg = cold_mod.config(cold_ps)
+    market_fair = (od or {}).get("market", {}).get("fair_probability")
+    market_prob = ({"win": market_fair["home"], "draw": market_fair["draw"],
+                    "loss": market_fair["away"]} if market_fair else None)
+    if cold_cfg:
+        out["cold_alert"] = cold_mod.alert_profile(final, market_prob, cold_cfg, out["ev"])
     eg = details.get("dixon_coles") or details.get("poisson")
     if eg:
         out["expected_goals"] = {"home": eg["home_expected_goals"], "away": eg["away_expected_goals"]}

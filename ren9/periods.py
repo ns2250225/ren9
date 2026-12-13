@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from models import ensemble
-from ren9 import ev as ev_mod, optimizer
+from ren9 import cold as cold_mod, ev as ev_mod, optimizer
 from ren9.common import CODE_OUTCOME, OUTCOME_ZH, data_sources, now_iso
 from ren9.risk import closeness
 from ren9.review import TAX_RATE, TAX_THRESHOLD
@@ -225,6 +225,7 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
     skipped: list[dict] = []
     coverage: dict[str, dict] = {}
     mismatches: list[str] = []
+    cold_cfg = cold_mod.config(optimizer.preset("cold"))
     for draw in draws:
         entries, unplayable = [], []
         for m in draw["results"]:
@@ -257,11 +258,13 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
                 mismatches.append(f"第{draw['period']}期第{m['seq']}场 {m.get('home_team')} vs {m.get('away_team')}："
                                   f"官方赛果 {outcome}，历史数据 {rec['outcome']}（结算以官方为准）")
             market = rec["probs"].get("market")
+            ev = (ev_mod.compute(pooled["probabilities"], _fair(market) if market else None, [])
+                   if with_ev else None)
+            alert = cold_mod.alert_profile(pooled["probabilities"], market, cold_cfg, ev) if cold_cfg else None
             entries.append({
                 "seq": m["seq"], "home_team": m.get("home_team"), "away_team": m.get("away_team"),
                 "probabilities": pooled["probabilities"], "rec_probs": rec["probs"], "market": market,
-                "ev": (ev_mod.compute(pooled["probabilities"], _fair(market) if market else None, [])
-                       if with_ev else None),
+                "ev": ev, "cold_alert": alert,
                 "outcome": outcome,
             })
         if len(entries) < 9:
@@ -274,7 +277,7 @@ def simulate(draws: list[dict], mapped: dict, index: dict, pool_cfg: dict, sel_w
         chosen = sorted(i for _, i in sorted(scored, reverse=True)[:9])
         matches = [{"seq": k + 1, "home_team": entries[i]["home_team"], "away_team": entries[i]["away_team"],
                     "probabilities": entries[i]["probabilities"], "market": entries[i]["market"],
-                    "ev": entries[i]["ev"]}
+                    "ev": entries[i]["ev"], "cold_alert": entries[i].get("cold_alert")}
                    for k, i in enumerate(chosen)]
         outcomes = {k + 1: entries[i]["outcome"] for k, i in enumerate(chosen)}
         void = {k + 1 for k, i in enumerate(chosen) if entries[i]["outcome"] is None}

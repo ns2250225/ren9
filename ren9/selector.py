@@ -70,24 +70,31 @@ def select(schedule: dict, predictions: dict, risk: dict, team_data: dict | None
     for m in schedule["matches"]:
         p, r = preds.get(m["match_id"], {}), risks.get(m["match_id"], {})
         why = ineligible_reason(m, p, r, tds.get(m["match_id"]), bad_seqs)
+        alert = p.get("cold_alert") or {}
         row = {"match_id": m["match_id"], "seq": m["seq"], "home_team": m["home_team"],
                "away_team": m["away_team"], "competition": m.get("competition"),
                "eligible": why is None, "ineligible_reason": why,
                "risk_level": r.get("risk_level", "UNKNOWN"), "probabilities": p.get("probabilities"),
-               "top_ev": (p.get("ev") or {}).get("top_ev"), "ev_verdict": (p.get("ev") or {}).get("verdict")}
+               "top_ev": (p.get("ev") or {}).get("top_ev"), "ev_verdict": (p.get("ev") or {}).get("verdict"),
+               "cold_alert": alert}
         if why is None:
             ps = probability_score(p["probabilities"])
             ag = p.get("agreement")
+            alert_bonus = 0.0
+            if strategy == "cold":
+                alert_bonus = {"HIGH": 0.12, "MEDIUM": 0.06, "WATCH": 0.02}.get(alert.get("level"), 0.0)
             comp = {
                 "probability": round(ps, 4),
                 "agreement": 0.5 if ag is None else ag,          # 无法衡量一致性时取中性值
                 "data_quality": p.get("data_quality") or 0.0,
                 "risk": r.get("risk_score") if r.get("risk_score") is not None else 0.5,
+                "cold_alert": alert_bonus,
             }
             row["components"] = comp
             row["match_score"] = round(
                 weights["probability"] * comp["probability"] + weights["agreement"] * comp["agreement"]
-                + weights["data_quality"] * comp["data_quality"] - weights["risk"] * comp["risk"], 4)
+                + weights["data_quality"] * comp["data_quality"] - weights["risk"] * comp["risk"]
+                + comp["cold_alert"], 4)
         else:
             row["components"] = None
             row["match_score"] = None
@@ -133,6 +140,8 @@ def _keep_reason(r: dict) -> str:
         bits.append("数据质量高")
     if r["risk_level"] == "LOW":
         bits.append("风险低")
+    if r.get("cold_alert", {}).get("level") in ("HIGH", "MEDIUM"):
+        bits.append(f"暴冷{r['cold_alert']['level']}预警，优先双选")
     return f"综合评分 {r['match_score']:.3f}（第 {r['rank']} 位）：" + "，".join(bits)
 
 
@@ -151,6 +160,8 @@ def _drop_reason(r: dict, risk: dict, cutoff: float) -> str:
         bits.append("赔率波动明显")
     if r["risk_level"] == "HIGH":
         bits.append("风险等级高")
+    if r.get("cold_alert", {}).get("level") in ("HIGH", "MEDIUM"):
+        bits.append(f"暴冷{r['cold_alert']['level']}预警但综合评分不足")
     if not bits:
         bits.append("各项指标尚可，但综合评分低于入选线")
     return f"综合评分 {r['match_score']:.3f} 低于入选线 {cutoff:.3f}（第 {r['rank']} 位）：" + "，".join(bits)

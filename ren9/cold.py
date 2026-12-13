@@ -1,4 +1,4 @@
-"""博冷：博大热门翻车的冷门期奖金——热门照买，同时包住热门翻车的冷门结果。
+"""暴冷预警与博冷：识别热门翻车信号，并优先用双选覆盖。
 
 任九奖金按奖池浮动：一期里大热门都打出时全中的人多，单注奖金只有几十到几百元；
 有大热门翻车时，绝大多数彩票（它们都把这场当胆、单选热门）一起出局，单注奖金成倍放大。
@@ -9,6 +9,9 @@
 （双选：热门 + 冷门），其余场次照常按命中概率覆盖：
     热门打出 → 和普通方案一样可能全中（奖金普通）；
     热门翻车且打出所包的冷门 → 别人出局、本方案仍可能全中（奖金放大）。
+
+暴冷预警先识别两类信号：模型首选与市场热门冲突，或市场热门仍是模型首选但存在
+明显的模型/市场偏差、负 EV 或高风险因素。预警结果用于优先分配双选。
 
 博冷场怎么挑：
     热门 = 市场去水概率最高的结果（没有赔率时取模型概率最高的结果）；
@@ -44,15 +47,96 @@ def config(ps: dict) -> dict | None:
             "elasticity": float(ps.get("cold_prize_elasticity", 1.0)),
             "hot_min": float(ps.get("cold_hot_min", 0.5)),
             "min_prob": float(ps.get("cold_min_prob", 0.15)),
-            "min_prob_relax": float(ps.get("cold_min_prob_relax", 0.0))}
+            "min_prob_relax": float(ps.get("cold_min_prob_relax", 0.0)),
+            "alert_market_favorite_min": float(ps.get("cold_alert_market_favorite_min", 0.50)),
+            "alert_upset_min_prob": float(ps.get("cold_alert_upset_min_prob", 0.18)),
+            "alert_gap_min": float(ps.get("cold_alert_model_market_gap", 0.06)),
+            "alert_high_threshold": float(ps.get("cold_alert_high_threshold", 0.70)),
+            "alert_medium_threshold": float(ps.get("cold_alert_medium_threshold", 0.50))}
 
 
-def profile(p: dict, q: dict | None, cfg: dict, ev: dict | None = None) -> dict:
+def _clip(x: float) -> float:
+    return max(0.0, min(1.0, x))
+
+
+def alert_profile(p: dict, q: dict | None, cfg: dict, ev: dict | None = None,
+                  risk_level: str | None = None) -> dict:
+    """计算暴冷预警画像。
+
+    预警只表达模型与市场的分歧和覆盖优先级，不代表赛果保证。没有市场概率时仍可
+    用模型和 EV 生成观察级信号，但不会因为缺少市场而虚构市场数据。
+    """
+    has_market = bool(q)
+    q = q or p
+    hot = max(OUTCOMES, key=lambda o: (q[o], p[o], -OUTCOMES.index(o)))
+    model_top = max(OUTCOMES, key=lambda o: (p[o], -OUTCOMES.index(o)))
+    others = [o for o in OUTCOMES if o != hot]
+    cold = (ev or {}).get("cold_pick") if isinstance(ev, dict) else None
+    ev_outcome = cold.get("outcome") if isinstance(cold, dict) else None
+    candidates = [o for o in others if o == model_top]
+    if ev_outcome in others and ev_outcome not in candidates:
+        candidates.append(ev_outcome)
+    candidates += [o for o in others if o not in candidates]
+    candidate = max(candidates, key=lambda o: (p[o], max(p[o] - q[o], 0.0), -OUTCOMES.index(o)))
+    prob = p[candidate]
+    gap = p[candidate] - q[candidate] if has_market else None
+    favorite_prob = q[hot]
+    conflict = model_top != hot
+    ev_signal = candidate == ev_outcome
+    risk_signal = risk_level in ("HIGH", "UNKNOWN")
+    score = 0.35 * float(conflict)
+    score += 0.25 * _clip(prob / 0.35)
+    score += 0.20 * _clip(max(gap or 0.0, 0.0) / 0.15)
+    score += 0.10 * float(ev_signal)
+    score += 0.10 * float(risk_signal)
+    if has_market:
+        score += 0.10 * _clip(max(favorite_prob - cfg["alert_market_favorite_min"], 0.0) / 0.25)
+    else:
+        score *= 0.75
+    score = round(_clip(score), 4)
+    hot_enough = favorite_prob >= cfg["alert_market_favorite_min"]
+    prob_enough = prob >= cfg["alert_upset_min_prob"]
+    signal = conflict or ev_signal or (gap is not None and gap >= cfg["alert_gap_min"])
+    if hot_enough and prob_enough and signal and score >= cfg["alert_high_threshold"]:
+        level = "HIGH"
+    elif hot_enough and prob_enough and signal and score >= cfg["alert_medium_threshold"]:
+        level = "MEDIUM"
+    elif prob_enough and (conflict or ev_signal or (gap is not None and gap >= 0)):
+        level = "WATCH"
+    else:
+        level = "NONE"
+    reasons = []
+    if conflict:
+        reasons.append(f"模型首选{OUTCOME_ZH[model_top]}与市场热门{OUTCOME_ZH[hot]}冲突")
+    if has_market and gap is not None and gap >= cfg["alert_gap_min"]:
+        reasons.append(f"{OUTCOME_ZH[candidate]}模型概率高于市场 {gap:+.1%}")
+    if ev_signal:
+        reasons.append("EV 防冷候选指向该结果")
+    if risk_signal:
+        reasons.append(f"风险等级为 {risk_level}")
+    if not has_market:
+        reasons.append("缺少市场概率，预警置信度受限")
+    return {
+        "level": level, "score": score, "type": "model_upset" if conflict else "favorite_fragile",
+        "market_favorite": hot, "market_favorite_zh": OUTCOME_ZH[hot],
+        "market_favorite_prob": round(q[hot], 4) if has_market else None,
+        "model_top": model_top, "model_top_zh": OUTCOME_ZH[model_top],
+        "alert_outcome": candidate, "alert_outcome_zh": OUTCOME_ZH[candidate],
+        "alert_model_prob": round(prob, 4),
+        "alert_market_prob": round(q[candidate], 4) if has_market else None,
+        "model_market_gap": round(gap, 4) if gap is not None else None,
+        "reasons": reasons or ["暂无足够的暴冷信号"],
+    }
+
+
+def profile(p: dict, q: dict | None, cfg: dict, ev: dict | None = None,
+            risk_level: str | None = None, alert: dict | None = None) -> dict:
     """某一场的博冷画像：热门、所包冷门、博冷价值、是否满足候选条件。"""
     has_market = bool(q)
     q = q or p
     beta = cfg["elasticity"]
     hot = max(OUTCOMES, key=lambda o: (q[o], p[o], -OUTCOMES.index(o)))
+    alert = alert or alert_profile(p, q if has_market else None, cfg, ev, risk_level)
     value = {o: p[o] * max(q[o], 1e-6) ** (-beta) for o in OUTCOMES}
     # 所包冷门：达到 min_prob 的非热门结果里价值最高的（都达不到时在两个非热门里取，候选条件不满足）
     others = [o for o in OUTCOMES if o != hot]
@@ -66,6 +150,8 @@ def profile(p: dict, q: dict | None, cfg: dict, ev: dict | None = None) -> dict:
         pool = pool + [cold["outcome"]]
         ev_relaxed = cold["outcome"]
     upset = max(pool, key=lambda o: (value[o], -OUTCOMES.index(o)))
+    if alert["level"] in ("HIGH", "MEDIUM") and alert["alert_outcome"] in pool:
+        upset = alert["alert_outcome"]
     why = []
     if q[hot] < cfg["hot_min"]:
         why.append(f"热门市场概率 {q[hot]:.0%} 低于 {cfg['hot_min']:.0%}，算不上大热门")
@@ -83,6 +169,9 @@ def profile(p: dict, q: dict | None, cfg: dict, ev: dict | None = None) -> dict:
         "score": round(value[upset] / max(value[hot], 1e-12), 4),
         "eligible": not why, "ineligible_reason": "；".join(why) or None,
         "upset_ev_relaxed": upset == ev_relaxed,
+        "alert": alert,
+        "alert_level": alert["level"],
+        "alert_score": alert["score"],
     }
 
 
@@ -90,9 +179,13 @@ def assign(matches: list[dict], cfg: dict, max_bets: int) -> dict[int, dict]:
     """从选中的比赛里挑出博冷场，返回 {比赛下标: 博冷画像}。
 
     先取满足候选条件里博冷价值最高的；不足 cold_matches 场时用其余比赛补足（relaxed=True）。
-    每个博冷场是双选，注数翻倍：博冷场数不超过 log2(注数上限)，并至少保留一场普通比赛。
+    每个博冷场是双选，注数翻倍。场数由策略上限、双选上限和预算共同决定。
     """
-    k = min(cfg["matches"], max(len(matches) - 1, 0), int(math.log2(max(max_bets, 1)) + 1e-9))
-    profs = [profile(m["probabilities"], m.get("market"), cfg, m.get("ev")) for m in matches]
-    order = sorted(range(len(matches)), key=lambda i: (not profs[i]["eligible"], -profs[i]["score"], i))
+    k = min(cfg["matches"], len(matches), int(math.log2(max(max_bets, 1)) + 1e-9))
+    profs = [profile(m["probabilities"], m.get("market"), cfg, m.get("ev"),
+                     m.get("risk_level"), m.get("cold_alert")) for m in matches]
+    alert_rank = {"HIGH": 0, "MEDIUM": 1, "WATCH": 2, "NONE": 3}
+    order = sorted(range(len(matches)), key=lambda i: (
+        alert_rank.get(profs[i]["alert_level"], 3), not profs[i]["eligible"],
+        -profs[i]["alert_score"], -profs[i]["score"], i))
     return {i: {**profs[i], "relaxed": not profs[i]["eligible"]} for i in order[:k]}

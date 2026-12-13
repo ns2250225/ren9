@@ -136,6 +136,10 @@ def _selection(m: dict, picks: list[str], ev_lambda: float | None = None,
         "hot_market": hunt["hot_market"] if hunt else None,
         "upset_zh": hunt["upset_zh"] if hunt else None,
         "cold_score": hunt["score"] if hunt else None,
+        "cold_alert_level": hunt.get("alert_level") if hunt else None,
+        "cold_alert_score": hunt.get("alert_score") if hunt else None,
+        "cold_alert_type": (hunt.get("alert") or {}).get("type") if hunt else None,
+        "cold_alert_reasons": (hunt.get("alert") or {}).get("reasons", []) if hunt else [],
     }
 
 
@@ -325,9 +329,14 @@ def _cold_summary(matches: list[dict], selections: list[dict], hunts: dict, hit:
                      "hot_market": h["hot_market"], "hot_model": h["hot_model"],
                      "upset_zh": h["upset_zh"], "upset_market": h["upset_market"], "upset_model": h["upset_model"],
                      "picks_zh": s["picks_zh"], "coverage": s["coverage"], "score": h["score"],
+                     "alert_level": h.get("alert_level"), "alert_score": h.get("alert_score"),
+                     "alert_type": (h.get("alert") or {}).get("type"),
+                     "alert_reasons": (h.get("alert") or {}).get("reasons", []),
                      "relaxed": h["relaxed"], "relaxed_reason": h["ineligible_reason"] if h["relaxed"] else None,
                      "upset_ev_relaxed": bool(h.get("upset_ev_relaxed"))})
-    return {"matches": rows, "count": len(rows),
+    levels = {level: sum(1 for r in rows if r.get("alert_level") == level)
+              for level in ("HIGH", "MEDIUM", "WATCH", "NONE")}
+    return {"matches": rows, "count": len(rows), "alert_counts": levels,
             # 全中概率里"至少一场博冷场打出冷门"的部分——高奖金期的命中概率
             "upset_hit_probability": round(hit * (1 - hot_share), 6) if rows else 0.0,
             "relaxed": any(r["relaxed"] for r in rows)}
@@ -358,6 +367,7 @@ def build_plan(selection: dict, predictions: dict, risk: dict, odds: dict | None
                             "loss": mk["fair_probability"]["away"]} if mk else None),
                 "ev": preds[row["match_id"]].get("ev"),
                 "risk_level": risks.get(row["match_id"], {}).get("risk_level"),
+                "cold_alert": preds[row["match_id"]].get("cold_alert"),
             }
         )
     plan = optimize(chosen, strategy, budget)

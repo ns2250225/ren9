@@ -8,7 +8,8 @@ from ren9.ev import KEY as EV_KEY, VERDICT_SHORT
 from ren9.lineup import describe as describe_absences
 from ren9.risk import FACTOR_ZH
 
-STRATEGY_ZH = {"conservative": "保守", "balanced": "均衡", "aggressive": "激进", "cold": "博冷"}
+STRATEGY_ZH = {"conservative": "保守", "balanced": "均衡", "aggressive": "激进",
+               "cold": "暴冷预警博冷"}
 MODEL_ZH = {"elo": "Elo", "poisson": "Poisson", "dixon_coles": "Dixon-Coles", "market": "市场去水"}
 FORM_ZH = {"W": "胜", "D": "平", "L": "负"}
 
@@ -317,14 +318,16 @@ def _cold_md(plan: dict) -> str:
         return f"{r[key + '_zh']}（市场 {pct(mk)} / 模型 {pct(md)}）" if mk is not None \
             else f"{r[key + '_zh']}（无赔率，模型 {pct(md)}）"
 
-    rows = [[r["seq"], r["match"], prob(r, "hot"), prob(r, "upset"), r["picks_zh"], pct(r["coverage"], 1),
+    rows = [[r["seq"], r["match"], r.get("alert_level") or "NONE", f"{r.get('alert_score', 0):.2f}",
+             prob(r, "hot"), prob(r, "upset"), r["picks_zh"], pct(r["coverage"], 1),
              f"{r['score']:.2f}", "否：" + r["relaxed_reason"] if r["relaxed"] else "是"] for r in ch["matches"]]
     out = [f"**博冷场**（{ch['count']} 场大热门：热门照买，同时包住热门翻车的冷门；"
            f"模型估计全中且至少一场热门翻车的概率 {ch['upset_hit_probability'] * 100:.3f}%）",
-           table(["场次", "对阵", "热门", "博的冷门", "选择", "覆盖概率", "博冷价值", "满足候选条件"], rows, "rlllcrrl"),
+           table(["场次", "对阵", "预警", "分数", "热门", "博的冷门", "选择", "覆盖概率", "博冷价值", "满足候选条件"],
+                 rows, "r r l r l l l r r l".replace(" ", "")),
            "> 普通方案常把大热门单选当胆，热门一翻车就出局；而热门翻车、多数彩票出局的期次，单注奖金会成倍放大。"
            "博冷场在热门之外加包这个冷门，就是为了在这种期次里不出局。"
-           "博冷价值 = 冷门的 概率×市场概率^(−β) ÷ 热门的同一数值（β 为奖金弹性），是排序依据，不是收益保证。"]
+           "暴冷预警优先使用市场热门加预警结果的双选。博冷价值 = 冷门的 概率×市场概率^(−β) ÷ 热门的同一数值（β 为奖金弹性），是排序依据，不是收益保证。"]
     if ch.get("relaxed"):
         out.append("> ⚠️ 本期满足条件的大热门不足，部分博冷场是用不满足条件的比赛补足的（见最后一列）。")
     return "\n\n".join(out)
@@ -344,6 +347,8 @@ def _plan_stats(plan: dict) -> str:
         *([f"博冷场：{plan['cold_hunt']['count']} 场热门照买并包冷门（"
            + "、".join(f"第{r['seq']}场 {r['hot_zh']}+{r['upset_zh']}" for r in plan["cold_hunt"]["matches"])
            + f"），全中且至少一场热门翻车的模型概率 {plan['cold_hunt']['upset_hit_probability'] * 100:.3f}%"]
+          if plan.get("cold_hunt") else []),
+        *([f"暴冷预警：高 {plan['cold_hunt']['alert_counts'].get('HIGH', 0)} 场，中 {plan['cold_hunt']['alert_counts'].get('MEDIUM', 0)} 场，观察 {plan['cold_hunt']['alert_counts'].get('WATCH', 0)} 场"]
           if plan.get("cold_hunt") else []),
         *(["（以上为方案 A 单张复式的配置）", "",
            f"购买方式：方案 B 多票组合，{len(plan['tickets'])} 张复式票"] if multi else ["", "购买方式：1 张复式票"]),
@@ -408,7 +413,9 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
         multi = len(plan.get("tickets") or []) > 1
         selected_table = table(
             ["场次", "对阵", "推荐", "类型", "覆盖概率", "首选EV", "风险"] + (["多票覆盖"] if multi else []),
-            [[s["seq"], s["match"], s["picks_zh"], s["type"] + ("·博冷" if s.get("cold_hunt") else ""),
+            [[s["seq"], s["match"], s["picks_zh"],
+              s["type"] + ("·暴冷预警" if s.get("cold_alert_level") in ("HIGH", "MEDIUM") else "")
+              + ("·博冷" if s.get("cold_hunt") else ""),
               pct(s["coverage"], 1),
               ev_cell(s.get("top_ev"), s.get("ev_verdict")), RISK_ZH.get(s["risk_level"], "—")]
              + ([s.get("tickets_picks_zh") or s["picks_zh"]] if multi else [])
@@ -430,7 +437,10 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
     for name, pl in plans.items():
         if name == strategy or pl.get("status") != "ok":
             continue
-        others.append(f"### 备选方案：{STRATEGY_ZH.get(name, name)}策略\n\n"
+        # 保留“博冷策略”这一旧检索词，括号内说明现行的暴冷预警联动。
+        label = ("博冷策略（暴冷预警）" if name == "cold"
+                 else f"{STRATEGY_ZH.get(name, name)}策略")
+        others.append(f"### 备选方案：{label}\n\n"
                       f"- 排除场次：{'、'.join(str(x) for x in pl['excluded_matches'])}\n"
                       f"- {pl['bet_count']} 注，{pl['total_cost']} 元；模型估计全中概率 {pl['hit_probability'] * 100:.3f}%\n\n"
                       + (_cold_md(pl) + "\n\n" if pl.get("cold_hunt") else "") + _tickets_md(pl))
@@ -468,6 +478,7 @@ def build_daily(st: dict, strategy: str) -> tuple[str, dict]:
                 "status": preds.get(m["match_id"], {}).get("match_status") or m.get("status"),
                 "probabilities": preds.get(m["match_id"], {}).get("probabilities"),
                 "ev": preds.get(m["match_id"], {}).get("ev"),
+                "cold_alert": preds.get(m["match_id"], {}).get("cold_alert"),
                 "model_confidence": preds.get(m["match_id"], {}).get("model_confidence"),
                 "data_quality": preds.get(m["match_id"], {}).get("data_quality"),
                 "risk_level": (risks.get(m["match_id"], {}).get("risk_level") or "UNKNOWN").lower(),

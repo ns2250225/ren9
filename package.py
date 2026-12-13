@@ -5,7 +5,7 @@
 打包前会检查 REQUIRED 里的核心文件是否齐全，缺任何一个都直接报错，不生成残缺的包；
 ren9 / models / providers / scripts / skills 里的运行文件也必须列进 REQUIRED（新增模块或脚本后
 同样会提示补全），清单不会悄悄失去保护。
-还会检查策略清单一致性：config/settings.yaml 的每个策略预设（保守 / 均衡 / 激进 / 博冷）都必须
+还会检查策略清单一致性：config/settings.yaml 的每个策略预设（保守 / 均衡 / 激进 / 暴冷预警博冷）都必须
 接进流程、期次回测、报告与命令行（strategy_problems），新增策略漏接任何一处都停止打包。
 回测学习到的参数（config/model_weights.learned.yaml）存在时会随包发布，安装后不用重新回测；
 不存在时只给出提示——那样安装后用的是初始权重，需要先运行 scripts/backtest.py。

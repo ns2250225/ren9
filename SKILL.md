@@ -32,7 +32,7 @@ metadata:
 # Ren9 Analyst — 足彩任九智能推荐分析
 
 面向中国体育彩票**传统足彩任选 9 场**的分析 Skill：自动获取官方 14 场赛单 → 采集公开数据 →
-多模型计算胜平负概率与期望值 EV → 风险分析 → 14 选 9 → 单选/双选优化（EV 防冷）→ 生成报告 → 赛后复盘。
+  多模型计算胜平负概率与期望值 EV → 风险分析 → 暴冷预警与博冷联动 → 14 选 9 → 单选/双选优化（EV 防冷）→ 生成报告 → 赛后复盘。
 扩展支持竞彩足球胜平负、让球胜平负。
 
 **分工**：你（Agent）负责理解用户意图、调用脚本、解释结果；所有概率、赔率、注数、筛选结果
@@ -68,9 +68,9 @@ python "$SKILL_DIR/scripts/generate_report.py" --date today
 | 数据源还能用吗 | `python scripts/check_sources.py` |
 
 `generate_report.py` 会自动运行缺少的上游阶段，所以一条命令即可完成整个流程。
-策略：`conservative`（保守）/ `balanced`（均衡，默认）/ `aggressive`（激进）/ `cold`（博冷）。
-博冷策略博的是热门的冷：挑 3 场大热门，热门照买、同时包住热门翻车的冷门（双选），其余场次照常覆盖；
-真实期次回测 52 期全中 8 次、其中 4 次靠热门翻车命中，同样花费的激进 10 次、0 次靠热门翻车。
+策略：`conservative`（保守）/ `balanced`（均衡，默认）/ `aggressive`（激进）/ `cold`（暴冷预警博冷）。
+暴冷预警博冷策略先识别模型与市场热门冲突、概率偏差、EV 防冷和高风险信号，再优先挑 3 场大热门，热门照买、同时包住预警指向的热门翻车冷门（双选），其余场次照常覆盖。
+2026-12-13 的最近 100 期回放中可回放 57 期，暴冷预警博冷全中 6 次，其中 3 次靠热门翻车命中。
 
 ## 标准流程
 
@@ -129,7 +129,7 @@ python scripts/generate_report.py --date today --period 26169
 2. **传统足彩 ≠ 竞彩**：竞彩比赛列表不能代替传统足彩 14 场赛单，也不能用其他联赛比赛补齐。
 3. **概率不是保证**：`probabilities` 是模型估计；`model_confidence` 是模型一致性指标，
    不是命中概率，两者要分开说；`hit_probability` 是假设各场独立的估计值。
-4. **EV 的含义与用法**：EV 是模型概率相对市场赔率的偏差（公平EV = 模型概率 / 市场去水概率 − 1，
+4. **暴冷预警与 EV 的含义**：`cold` 策略的暴冷预警是模型与市场信息的分歧提示。HIGH / MEDIUM 预警会提高选场与博冷排序优先级，满足预算时固定为市场热门加预警结果的双选。预警不是赛果保证，没有赔率时置信度受限。EV 是模型概率相对市场赔率的偏差（公平EV = 模型概率 / 市场去水概率 − 1，
    剔除了机构水位）。首选 EV 为正说明模型比市场更看好该结果（仅作标记，不再因此强制单选）；
    首选 EV 为负（低于 `ev.negative` 阈值）说明市场比模型更不看好首选，该场应双选防冷，
    双选优先包住 EV 最高的防冷候选（报告 `cold_pick`）。注意：EV 是模型估计，回测没有证实被标为正 EV 的
@@ -153,7 +153,7 @@ python scripts/generate_report.py --date today --period 26169
 - 可选 MCP 模式：`python mcp_server.py`（需要 `pip install mcp`），暴露 `get_ren9_schedule`、
   `get_match_data`、`get_odds`、`predict_match`、`analyze_risk`、`select_nine_matches`、
   `optimize_bet`、`generate_report`、`review_predictions`。不支持 MCP 的 Agent 用上面的 CLI 即可，功能相同。
-- 配置：`config/settings.yaml`（策略预算、缓存、EV 阈值）、`config/model_weights.yaml`（模型权重，含自建模型
+- 配置：`config/settings.yaml`（策略预算、暴冷预警阈值、缓存、EV 阈值）、`config/model_weights.yaml`（模型权重，含自建模型
   最低份额 `min_model_share`）、`config/data_sources.yaml`（数据源与赛事映射）、`config/team_aliases.yaml`（球队中英文名）。
 - 模型权重校准：`python scripts/backtest.py`（时间切分回测，自动学习集成权重；任九命中率与 ROI 用最近 100 期官方赛单回测——数据优先读 lottery_lab 本地库（`data/vendor/lottery_lab`，库缺失时自动回退体彩官方接口，回填方法见 README），`--periods` 调整期数，0 跳过）。
 - 更多说明见 [README.md](README.md)。

@@ -83,7 +83,7 @@ strategy:
     cold:
       max_bets: 128
       max_doubles: 8
-      max_triples: 3
+      max_triples: 0
       max_tickets: 6
       cost_aversion: 0.05
       cold_alpha: 0.0
@@ -92,6 +92,13 @@ strategy:
       cold_hot_min: 0.5
       cold_min_prob: 0.15
       cold_min_prob_relax: 0.7
+      # 暴冷预警：模型与市场热门冲突、模型/市场概率偏差、EV 防冷和高风险信号共同评分。
+      # 高/中预警优先进入博冷场并固定为“市场热门 + 预警结果”的双选。
+      cold_alert_market_favorite_min: 0.50
+      cold_alert_upset_min_prob: 0.18
+      cold_alert_model_market_gap: 0.06
+      cold_alert_high_threshold: 0.70
+      cold_alert_medium_threshold: 0.50
       insurance_matches: 0
       score_weights: {probability: 0.50, agreement: 0.15, data_quality: 0.15, risk: 0.20}
 
